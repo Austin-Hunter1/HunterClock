@@ -18,10 +18,17 @@
 #                        fail loudly instead of starting blank on the bare card.
 #   docker.service       gets RequiresMountsFor=/srv/homeassistant, so the
 #                        container never starts before the image is mounted.
-#   configuration.yaml   recorder in memory (history is lost on restart; the
-#                        clock never reads it) and the log at warning.
+#   configuration.yaml   recorder database on a RAM disk (history is lost on
+#                        restart; the clock never reads it), kept 2 days, and
+#                        the log at warning.
 #   container            "homeassistant", host network, the pinned version,
-#                        --restart unless-stopped, docker log capped at 2x10 MB.
+#                        --restart unless-stopped, docker log capped at 2x10 MB,
+#                        and a 256 MB tmpfs at /recorder for that database.
+#
+# Not `db_url: sqlite:///:memory:`: HA 2026.11 rejects an in-memory database,
+# and with the recorder down, history and logbook fail and the web UI hangs on
+# "Loading..." forever while the API still works. Found on the Pi, 2026-11-28.
+# A database *file* on a tmpfs is accepted and gives the same result.
 #
 # Idempotent: every step checks before it acts, so re-running after a partial
 # failure picks up where it stopped. It never overwrites an existing config.
@@ -39,6 +46,9 @@ VERSION=2026.11.3
 RESTORE=""
 FROM=""
 DROPIN=/etc/systemd/system/docker.service.d/ha-config-mount.conf
+RAMDISK=/recorder
+RAMDISK_SIZE=256m
+DB_URL="sqlite:///${RAMDISK}/home-assistant_v2.db"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -161,23 +171,35 @@ YAML
   echo "[]" | sudo_if_needed tee "${MNT}/scenes.yaml" >/dev/null
   ok "seeded configuration.yaml"
 fi
-if sudo_if_needed grep -q 'sqlite:///:memory:' "${CFG}"; then
-  ok "recorder already in memory"
+if sudo_if_needed grep -qF "${DB_URL}" "${CFG}"; then
+  ok "recorder already on the RAM disk"
+elif sudo_if_needed grep -q 'sqlite:///:memory:' "${CFG}"; then
+  # Written by the first version of this script; HA rejects it. Swap the URL
+  # in place and add a short purge so the RAM disk cannot fill.
+  sudo_if_needed sed -i \
+    -e "s|^\(\s*db_url:\s*\)\"sqlite:///:memory:\"|\1\"${DB_URL}\"\n  purge_keep_days: 2|" \
+    -e 's|^# restart; the clock never reads it. Only warnings|# restart (a RAM disk); the clock never reads it. Only warnings|' \
+    "${CFG}"
+  sudo_if_needed grep -qF "${DB_URL}" "${CFG}" || die "could not rewrite db_url in ${CFG}; fix it by hand"
+  CONFIG_CHANGED=1
+  ok "recorder moved from :memory: (rejected by HA) to the RAM disk"
 else
   sudo_if_needed grep -q '^recorder:' "${CFG}" \
-    && die "configuration.yaml already has a recorder: block; set db_url: \"sqlite:///:memory:\" by hand"
+    && die "configuration.yaml already has a recorder: block; set db_url: \"${DB_URL}\" by hand"
   sudo_if_needed grep -q '^logger:' "${CFG}" \
     && die "configuration.yaml already has a logger: block; set default: warning by hand"
-  sudo_if_needed tee -a "${CFG}" >/dev/null <<'YAML'
+  sudo_if_needed tee -a "${CFG}" >/dev/null <<YAML
 
 # Weasley Clock: keep the SD card quiet. History lives in RAM and is lost on
-# restart; the clock never reads it. Only warnings reach home-assistant.log.
+# restart (a RAM disk); the clock never reads it. Only warnings reach home-assistant.log.
 recorder:
-  db_url: "sqlite:///:memory:"
+  db_url: "${DB_URL}"
+  purge_keep_days: 2
 logger:
   default: warning
 YAML
-  ok "recorder in memory, log at warning"
+  CONFIG_CHANGED=1
+  ok "recorder on the RAM disk, log at warning"
 fi
 sudo_if_needed rm -f "${MNT}"/home-assistant_v2.db*
 
@@ -188,13 +210,20 @@ if [ -n "${FROM}" ] && [ "${FROM}" != "${NAME}" ]; then
   ok "removed ${FROM}"
 fi
 CURRENT="$(sudo_if_needed docker inspect "${NAME}" --format '{{.Config.Image}}' 2>/dev/null || true)"
-if [ "${CURRENT}" = "${IMAGE}" ] && [ "$(sudo_if_needed docker inspect "${NAME}" --format '{{.State.Running}}')" = "true" ]; then
-  ok "${NAME} already running ${IMAGE}"
+HAS_RAMDISK="$(sudo_if_needed docker inspect "${NAME}" --format "{{index .HostConfig.Tmpfs \"${RAMDISK}\"}}" 2>/dev/null || true)"
+if [ "${CURRENT}" = "${IMAGE}" ] && [ -n "${HAS_RAMDISK}" ] \
+   && [ "$(sudo_if_needed docker inspect "${NAME}" --format '{{.State.Running}}')" = "true" ]; then
+  ok "${NAME} already running ${IMAGE} with the ${RAMDISK} RAM disk"
+  # A config change made above only takes effect on restart.
+  if [ "${CONFIG_CHANGED:-0}" = 1 ]; then
+    sudo_if_needed docker restart "${NAME}" >/dev/null; ok "restarted ${NAME} for the config change"
+  fi
 else
   [ -n "${CURRENT}" ] && { sudo_if_needed docker rm -f "${NAME}" >/dev/null; ok "replaced ${NAME} (was ${CURRENT})"; }
   sudo_if_needed docker pull -q "${IMAGE}" >/dev/null
   sudo_if_needed docker run -d --name "${NAME}" --restart unless-stopped --network host \
     -v "${MNT}":/config -e TZ="$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)" \
+    --tmpfs "${RAMDISK}:rw,size=${RAMDISK_SIZE},mode=0755" \
     --log-opt max-size=10m --log-opt max-file=2 \
     "${IMAGE}" >/dev/null
   ok "started ${NAME} (${IMAGE})"

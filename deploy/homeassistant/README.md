@@ -15,8 +15,12 @@ The Pi's SD card has already lost writes twice (`.git/objects`, then a whole
 line of `.env`). Home Assistant's recorder writes its history database
 continuously, which is exactly the load that kills SD cards. So:
 
-* **History lives in RAM** (`recorder: db_url: "sqlite:///:memory:"`). The
-  history graphs in HA reset on every restart. The clock never reads them.
+* **History lives in RAM**: the recorder's database is a file on a 256 MB
+  tmpfs mounted at `/recorder` in the container, kept for 2 days. The history
+  graphs in HA reset on every restart. The clock never reads them.
+  Not `db_url: "sqlite:///:memory:"` -- HA 2026.11 rejects that, the recorder
+  fails, and the web UI then hangs on "Loading..." for every browser while the
+  API (and so the clock) carries on working. That is how it was found.
 * **The log is at `warning`**, so HA's own log file stays small.
 * **`/config` is inside a fixed-size image**, `/srv/ha-config.img` (1 GiB by
   default), mounted at `/srv/homeassistant`. HA cannot use more of the card
