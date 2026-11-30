@@ -730,3 +730,77 @@ class TestOptionD:
 
         findings, _positions = d.check_motor_layout()
         assert all(f.ok for f in findings), [f.detail for f in findings if not f.ok]
+
+
+# -- the bench wiring guide ----------------------------------------------------
+
+
+class TestWiringGuide:
+    """``tools/make_wiring_guide.py`` writes instructions somebody follows.
+
+    The whole reason it is a generator and not a hand-written page is that the
+    pin numbers come from the firmware's own table.  These tests are what makes
+    that worth anything: change a pin in ``main.py`` without regenerating the
+    guide and the build fails rather than telling someone to land GP2 on a pin
+    the firmware no longer drives.
+    """
+
+    def test_the_guide_agrees_with_the_firmware_pin_map(self):
+        from tools import make_wiring_guide as guide
+
+        guide.check()  # raises if the two have drifted
+
+    def test_a_changed_pin_map_is_caught(self, monkeypatch):
+        """The check must actually fail, not just exist."""
+        import main as firmware
+        from tools import make_wiring_guide as guide
+
+        wrong = ((99, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13))
+        monkeypatch.setattr(firmware, "STEP_DIR_PINS", wrong)
+        with pytest.raises(AssertionError):
+            guide.check()
+
+    def test_every_wire_has_a_colour_and_a_distinct_terminal(self):
+        from tools import make_wiring_guide as guide
+
+        wires = guide.wire_list()
+        assert len(wires) == 15
+        pins = [w.pin for w in wires]
+        assert len(set(pins)) == 15, "two wires sent to the same terminal"
+        assert guide.PIN_3V3_EN not in pins, "3V3_EN must never be given a wire"
+        for wire in wires:
+            assert wire.colour in guide.COLOURS, wire.what
+
+    def test_step_and_dir_colours_alternate_by_driver(self):
+        """Odd drivers blue/white, even drivers purple/grey, STEP first."""
+        from tools import make_wiring_guide as guide
+
+        signals = [w for w in guide.wire_list() if w.kind == "signal"]
+        assert len(signals) == 12
+        for index, wire in enumerate(signals):
+            driver = index // 2 + 1
+            is_step = index % 2 == 0
+            pair = guide.PAIR_ODD if driver % 2 else guide.PAIR_EVEN
+            assert wire.colour == (pair[0] if is_step else pair[1]), wire.what
+
+    def test_the_three_unique_colours_really_are_unique(self):
+        """The guide tells someone they can trust green, orange and yellow."""
+        from tools import make_wiring_guide as guide
+
+        used = [w.colour for w in guide.wire_list()]
+        for colour in ("green", "orange", "yellow"):
+            assert used.count(colour) == 1, colour
+        for colour in ("blue", "white", "purple", "grey"):
+            assert used.count(colour) == 3, colour
+
+    def test_it_builds_a_page_with_the_warnings_in_it(self):
+        from tools import make_wiring_guide as guide
+
+        page = guide.build_html()
+        assert "3V3_EN" in page and "NEVER CONNECT" in page
+        assert "Never plug or unplug a motor while the 12" in page
+        assert "bench.py check --ch 0" in page
+        # It must not claim any of this has been done.
+        assert "No motor has ever been turned" in page
+        for channel in range(6):
+            assert "--ch %d" % channel in page
