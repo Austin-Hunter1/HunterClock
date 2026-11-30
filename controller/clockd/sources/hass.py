@@ -152,6 +152,14 @@ class HassSource:
         self.fixes = 0
         self.errors = 0
         self.last_error: str | None = None
+        #: Newest ``last_updated`` of any device_tracker in Home Assistant,
+        #: unix seconds. Persons only change when a position does, so a
+        #: family sitting at home looks frozen; trackers also carry battery
+        #: level and change all day. When *they* all freeze, iCloud has stopped.
+        self.trackers_newest: float | None = None
+        self.trackers_seen = 0
+        self.last_refresh: dict | None = None
+        self._refreshing = False
         self._task: asyncio.Task | None = None
 
     @property
@@ -250,7 +258,114 @@ class HassSource:
                 outcome = self.on_fix(result.person.slug, result.fix)
                 if outcome is not None:
                     await outcome
+            await self._check_trackers(client, headers)
         return accepted
+
+    async def _check_trackers(self, client: Any, headers: dict) -> None:
+        """Record the newest device_tracker update, for the quiet warning.
+
+        Best effort: a failure here never affects positions.
+        """
+        url = "{}/api/states".format(self.config.sources.hass.url.rstrip("/"))
+        try:
+            response = await client.get(url, headers=headers)
+            if response.status_code != 200:
+                return
+            states = response.json()
+        except Exception:  # pragma: no cover - network trouble, already logged per entity
+            return
+        newest, seen = None, 0
+        for state in states if isinstance(states, list) else []:
+            if not isinstance(state, dict):
+                continue
+            if not str(state.get("entity_id", "")).startswith("device_tracker."):
+                continue
+            seen += 1
+            stamp = state.get("last_updated")
+            parsed = _parse_iso(stamp) if isinstance(stamp, str) else None
+            if parsed is not None and (newest is None or parsed > newest):
+                newest = parsed
+        self.trackers_seen = seen
+        if newest is not None:
+            self.trackers_newest = newest
+
+    def quiet_s(self, now: float | None = None) -> float | None:
+        """Seconds since any device tracker changed, or None if unknown."""
+        if self.trackers_newest is None:
+            return None
+        return max(0.0, (now if now is not None else time.time()) - self.trackers_newest)
+
+    def is_quiet(self, now: float | None = None) -> bool:
+        """True when every tracker has been frozen longer than ``quiet_after_s``."""
+        quiet = self.quiet_s(now)
+        return (
+            self.enabled
+            and quiet is not None
+            and quiet > self.config.sources.hass.quiet_after_s
+        )
+
+    async def refresh_now(self, *, sleep=asyncio.sleep) -> dict:
+        """Ask Home Assistant to refresh iCloud now, then read positions back.
+
+        Calls HA's ``icloud.update`` service, which makes the integration
+        fetch every device from Apple straight away instead of waiting for
+        its own schedule, waits ``refresh_wait_s`` for the answers to land,
+        then polls as usual. A phone that is asleep or offline still reports
+        its last known position; Apple decides that, not this.
+        """
+        import httpx
+
+        settings = self.config.sources.hass
+        started = time.time()
+        if not self.enabled:
+            return self._refreshed(started, ok=False, error="Home Assistant source is switched off")
+        token = self.token()
+        if not token:
+            return self._refreshed(started, ok=False, error=f"{settings.token_env} is not set")
+        if self._refreshing:
+            return self._refreshed(started, ok=False, error="a refresh is already running")
+        self._refreshing = True
+        try:
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            factory = self.client_factory
+            client = (
+                factory()
+                if factory is not None
+                else httpx.AsyncClient(timeout=30.0, verify=settings.verify_tls)
+            )
+            url = "{}/api/services/icloud/update".format(settings.url.rstrip("/"))
+            try:
+                async with client:
+                    response = await client.post(url, headers=headers, json={})
+            except Exception as exc:
+                error = f"could not reach Home Assistant: {exc}"
+                return self._refreshed(started, ok=False, error=error)
+            status = response.status_code
+            if status != 200:
+                hint = " (is the iCloud integration installed?)" if status == 400 else ""
+                error = f"Home Assistant said HTTP {status}{hint}"
+                return self._refreshed(started, ok=False, error=error)
+            await sleep(settings.refresh_wait_s)
+            accepted = await self.poll_once()
+            return self._refreshed(started, ok=True, positions=accepted)
+        finally:
+            self._refreshing = False
+
+    def _refreshed(
+        self, started: float, *, ok: bool, positions: int = 0, error: str | None = None
+    ) -> dict:
+        self.last_refresh = {
+            "at": started,
+            "ok": ok,
+            "positions": positions,
+            "error": error,
+            "took_s": round(time.time() - started, 1),
+        }
+        if error:
+            log.warning("Home Assistant refresh failed: %s", error)
+        else:
+            log.info("Home Assistant refresh: %d positions read back", positions)
+        return dict(self.last_refresh)
 
     def _reject(self, entity: str, reason: str) -> None:
         if self.on_reject is not None:
@@ -268,4 +383,10 @@ class HassSource:
             "fixes": self.fixes,
             "errors": self.errors,
             "last_error": self.last_error,
+            "trackers_seen": self.trackers_seen,
+            "quiet_s": None if (q := self.quiet_s()) is None else round(q),
+            "quiet": self.is_quiet(),
+            "quiet_after_s": self.config.sources.hass.quiet_after_s,
+            "refreshing": self._refreshing,
+            "last_refresh": self.last_refresh,
         }

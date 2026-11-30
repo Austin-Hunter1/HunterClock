@@ -202,6 +202,15 @@ class HassSource(Strict):
     token_env: str = "HASS_TOKEN"
     poll_interval_s: float = Field(120.0, gt=0)
     verify_tls: bool = True
+    # Warn on the dashboard when no device tracker in Home Assistant has
+    # changed for this long. Trackers carry battery level, so with several
+    # phones and watches something changes every few minutes; hours of total
+    # silence means iCloud has stopped answering -- usually a sign-in Apple
+    # has expired, which Home Assistant itself still reports as "loaded".
+    quiet_after_s: float = Field(10800.0, gt=0)
+    # The "Check now" button asks Home Assistant to refresh iCloud, then waits
+    # this long for the phones to answer before reading positions back.
+    refresh_wait_s: float = Field(20.0, ge=0, le=120)
 
 
 class ManualSource(Strict):

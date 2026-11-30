@@ -475,6 +475,19 @@ def create_app(
             raise HTTPException(404, "no such source") from None
         return JSONResponse({"ok": True, "enabled": enabled})
 
+    @app.post("/api/hass/refresh", dependencies=[Depends(require_session)])
+    async def api_hass_refresh() -> JSONResponse:
+        """Ask Home Assistant to fetch everyone from iCloud now, then read them back.
+
+        Takes about ``refresh_wait_s`` (20 s by default); the Globe page's
+        "Check now" button waits for it.
+        """
+        hass = engine.sources.get("hass")
+        if hass is None:
+            raise HTTPException(404, "no Home Assistant source")
+        result = await hass.refresh_now()
+        return JSONResponse(result, status_code=200 if result["ok"] else 502)
+
     @app.post("/api/scenario", dependencies=[Depends(require_session)])
     async def api_scenario(body: ScenarioBody) -> JSONResponse:
         """Play a scripted scenario, such as 'Evan flies home' over 60 s."""

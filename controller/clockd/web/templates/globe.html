@@ -18,6 +18,10 @@ person with no position yet is listed but not drawn.</p>
   </div>
 
   <div>
+    <div class="globe-check">
+      <button type="button" id="globe-check">Check where everyone is now</button>
+      <span class="small muted" id="globe-check-note">Asks Home Assistant to fetch every phone from iCloud now, instead of waiting for its next scheduled look.</span>
+    </div>
     <div class="table-scroll">
       <table>
         <thead><tr><th>Person</th><th>Distance</th><th>Last seen</th><th>Source</th><th>Status</th></tr></thead>
@@ -47,6 +51,8 @@ person with no position yet is listed but not drawn.</p>
   .globe .stale { opacity: .4; }
   .globe-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
   .globe-spin { display: inline-flex; gap: 6px; align-items: center; }
+  .globe-check { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+  .globe-check span { flex: 1 1 220px; }
   #globe-rows tr { cursor: pointer; }
   #globe-rows tr:hover td { background: var(--sunken); }
 </style>
@@ -256,6 +262,32 @@ document.getElementById("globe-reset").addEventListener("click", () => {
   if (latest) flyTo(latest.home.lon, latest.home.lat, 1);
 });
 document.getElementById("globe-arcs").addEventListener("change", render);
+
+const checkButton = document.getElementById("globe-check");
+const checkNote = document.getElementById("globe-check-note");
+checkButton.addEventListener("click", async () => {
+  const hass = latest && (latest.sources || {}).hass;
+  if (hass && !hass.enabled) {
+    ui.toast("The Home Assistant source is switched off in the config.", true);
+    return;
+  }
+  checkButton.disabled = true;
+  const label = checkButton.textContent;
+  checkButton.textContent = "Asking iCloud…";
+  checkNote.textContent = "Home Assistant is asking Apple for every phone. This takes about 20 seconds.";
+  try {
+    const result = await ui.api("/api/hass/refresh", {});
+    ui.toast(`Checked: ${result.positions} of ${latest ? latest.people.length : 6} positions read back.`);
+    checkNote.textContent = `Last checked ${new Date().toLocaleTimeString()}: ${result.positions} positions. ` +
+      "A phone that is asleep or offline reports where Apple last saw it.";
+  } catch (error) {
+    checkNote.textContent = "That did not work: " + (error.message || error) +
+      ". If iCloud needs signing in again, Home Assistant shows it under Settings → Devices & services.";
+  } finally {
+    checkButton.disabled = false;
+    checkButton.textContent = label;
+  }
+});
 
 ui.onState((state) => {
   latest = state;
