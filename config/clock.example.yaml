@@ -155,6 +155,36 @@ sources:
     poll_interval_s: 120.0
     verify_tls: true
 
+    # When to ask Home Assistant where each person is.
+    #
+    # Off: everybody is polled together on poll_interval_s above.
+    # On:  one person at a time, round robin, so a full pass takes one cycle.
+    #
+    # The gap between two people is cycle / number of people, so with six
+    # hands that is five minutes apart by day and ten at night. Those are
+    # arithmetic, not settings -- add a seventh hand and the rest re-space.
+    #
+    # Two reasons it is worth doing. Six steppers starting together is the
+    # worst case the power supply sees, and this is open loop: a brown-out
+    # mid-move loses steps silently rather than reporting anything. And
+    # nobody is looking at the clock at four in the morning.
+    #
+    # It does NOT reduce how hard Home Assistant leans on Apple. Reading
+    # /api/states is a local read of Home Assistant's own state machine; it
+    # polls iCloud on a schedule of its own that this knows nothing about.
+    schedule:
+      enabled: false
+      # Waking hours, in local wall-clock time -- not sunrise and sunset.
+      # In Minnesota the sun sets at half past four in December, which is
+      # exactly when people are home and looking at the clock.
+      day_start: "07:00"
+      day_end: "22:00"
+      # Wall-clock, so the window follows daylight saving instead of
+      # drifting an hour twice a year.
+      timezone: America/Chicago
+      day_cycle_s: 1800     # 30 min: six hands, 5 minutes apart
+      night_cycle_s: 3600   # 60 min: six hands, 10 minutes apart
+
   # Fake locations and distances set from the UI's Simulate page.
   manual:
     enabled: true

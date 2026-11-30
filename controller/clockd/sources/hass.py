@@ -44,6 +44,7 @@ from typing import Any
 from ..config import ClockConfig
 from ..state import Fix
 from .common import ParseResult, number
+from .schedule import PollSchedule, parse_hhmm
 
 log = logging.getLogger(__name__)
 
@@ -143,6 +144,8 @@ class HassSource:
         on_reject: Callable[[str, str], None] | None = None,
         *,
         client_factory: Callable[[], Any] | None = None,
+        sleep=None,
+        clock=None,
     ):
         self.config = config
         self.on_fix = on_fix
@@ -152,7 +155,26 @@ class HassSource:
         self.fixes = 0
         self.errors = 0
         self.last_error: str | None = None
+        self.last_polled: str | None = None
         self._task: asyncio.Task | None = None
+        # Injected so a test can put a day of polling through the loop
+        # without waiting for one.
+        self._sleep = sleep if sleep is not None else asyncio.sleep
+        self.schedule = self._build_schedule(clock)
+
+    def _build_schedule(self, clock=None):
+        """A :class:`PollSchedule`, or ``None`` when it is switched off."""
+        settings = self.config.sources.hass.schedule
+        if not settings.enabled:
+            return None
+        return PollSchedule(
+            day_cycle_s=settings.day_cycle_s,
+            night_cycle_s=settings.night_cycle_s,
+            day_start=parse_hhmm(settings.day_start),
+            day_end=parse_hhmm(settings.day_end),
+            timezone=settings.timezone,
+            clock=clock,
+        )
 
     @property
     def enabled(self) -> bool:
@@ -177,6 +199,23 @@ class HassSource:
             self.last_error = f"{self.config.sources.hass.token_env} is not set in the environment"
             log.warning("hass source enabled but %s", self.last_error)
             return
+        if self.schedule is not None:
+            shape = self.schedule.describe(len(self.entities))
+            log.info(
+                "hass source polling round robin: %d people, %s now (%s), "
+                "one every %.0fs, a full pass every %.0fs",
+                shape["people"],
+                "daytime" if shape["daytime"] else "night",
+                shape["local_time"],
+                shape["step_s"],
+                shape["cycle_s"],
+            )
+        else:
+            log.info(
+                "hass source polling every %.0fs, all %d together",
+                self.config.sources.hass.poll_interval_s,
+                len(self.entities),
+            )
         self._task = asyncio.create_task(self._loop(), name="hass-poll")
 
     async def stop(self) -> None:
@@ -188,6 +227,14 @@ class HassSource:
             self._task = None
 
     async def _loop(self) -> None:
+        """Poll forever, either everybody at once or one person at a time."""
+        if self.schedule is None:
+            await self._loop_together()
+        else:
+            await self._loop_round_robin()
+
+    async def _loop_together(self) -> None:
+        """Every person, on one fixed interval.  The original behaviour."""
         interval = self.config.sources.hass.poll_interval_s
         while True:
             try:
@@ -198,59 +245,121 @@ class HassSource:
                 self.errors += 1
                 self.last_error = str(exc)
                 log.warning("Home Assistant poll failed: %s", exc)
-            await asyncio.sleep(interval)
+            await self._sleep(interval)
+
+    async def _loop_round_robin(self) -> None:
+        """One person at a time, spaced so a full pass takes one cycle.
+
+        The gap is recomputed before every sleep rather than once per pass,
+        so crossing into the evening stretches the *next* gap instead of
+        taking effect a cycle late.  Which person is next survives that
+        change, so nobody is skipped or polled twice at the boundary.
+        """
+        index = 0
+        while True:
+            entities = self.entities
+            count = len(entities)
+            if count == 0:
+                # Nobody configured yet. Idle at the cycle length rather than
+                # spinning; a config reload can add people underneath us.
+                await self._sleep(self.schedule.cycle_s())
+                continue
+
+            index %= count
+            entity = entities[index]
+            index += 1
+
+            try:
+                await self.poll_entity(entity)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # pragma: no cover - network trouble
+                self.errors += 1
+                self.last_error = str(exc)
+                log.warning("Home Assistant poll of %s failed: %s", entity, exc)
+
+            await self._sleep(self.schedule.step_s(count))
 
     async def poll_once(self) -> int:
-        """Poll every configured entity once.
+        """Poll every configured entity once, on one connection.
 
         Returns:
             How many fixes were accepted.
         """
+        entities = self.entities
+        if not entities or not self.token():
+            return 0
+        async with self._client() as client:
+            accepted = 0
+            for entity in entities:
+                accepted += await self._fetch(client, entity)
+        return accepted
+
+    async def poll_entity(self, entity: str) -> int:
+        """Poll a single entity.
+
+        Used by the round-robin schedule, which wants one person at a time so
+        that no two hands are ever commanded in the same instant.
+
+        Returns:
+            1 if a fix was accepted, 0 otherwise.
+        """
+        if not self.token():
+            return 0
+        async with self._client() as client:
+            return await self._fetch(client, entity)
+
+    def _client(self):
+        """An HTTP client, or whatever a test injected in its place."""
         import httpx
 
+        factory = self.client_factory
+        if factory is not None:
+            return factory()
+        return httpx.AsyncClient(
+            timeout=10.0, verify=self.config.sources.hass.verify_tls
+        )
+
+    async def _fetch(self, client, entity: str) -> int:
+        """Read one entity and hand on whatever came of it.
+
+        Every failure is counted, recorded as ``last_error`` and reported to
+        ``on_reject`` so the Logs page can say why a particular hand has gone
+        quiet.  One entity failing never stops the others: a phone that has
+        dropped off Find My must not blind the whole clock.
+        """
         settings = self.config.sources.hass
         token = self.token()
-        if not token:
-            return 0
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        accepted = 0
-        factory = self.client_factory
-        client = (
-            factory()
-            if factory is not None
-            else httpx.AsyncClient(timeout=10.0, verify=settings.verify_tls)
-        )
-        async with client:
-            for entity in self.entities:
-                self.polls += 1
-                url = "{}/api/states/{}".format(settings.url.rstrip("/"), entity)
-                try:
-                    response = await client.get(url, headers=headers)
-                except Exception as exc:
-                    self.errors += 1
-                    self.last_error = f"{entity}: {exc}"
-                    self._reject(entity, str(exc))
-                    continue
-                if response.status_code != 200:
-                    self.errors += 1
-                    message = f"HTTP {response.status_code}"
-                    self.last_error = f"{entity}: {message}"
-                    self._reject(entity, message)
-                    continue
-                result = parse_hass_state(response.json(), self.config, entity)
-                if result.error is not None:
-                    self.errors += 1
-                    self.last_error = result.error
-                    self._reject(entity, result.error)
-                    continue
-                if result.fix is None or result.person is None:
-                    continue
-                self.fixes += 1
-                accepted += 1
-                outcome = self.on_fix(result.person.slug, result.fix)
-                if outcome is not None:
-                    await outcome
-        return accepted
+        self.polls += 1
+        url = "{}/api/states/{}".format(settings.url.rstrip("/"), entity)
+        try:
+            response = await client.get(url, headers=headers)
+        except Exception as exc:
+            self.errors += 1
+            self.last_error = f"{entity}: {exc}"
+            self._reject(entity, str(exc))
+            return 0
+        if response.status_code != 200:
+            self.errors += 1
+            message = f"HTTP {response.status_code}"
+            self.last_error = f"{entity}: {message}"
+            self._reject(entity, message)
+            return 0
+        result = parse_hass_state(response.json(), self.config, entity)
+        if result.error is not None:
+            self.errors += 1
+            self.last_error = result.error
+            self._reject(entity, result.error)
+            return 0
+        if result.fix is None or result.person is None:
+            return 0
+        self.fixes += 1
+        self.last_polled = entity
+        outcome = self.on_fix(result.person.slug, result.fix)
+        if outcome is not None:
+            await outcome
+        return 1
 
     def _reject(self, entity: str, reason: str) -> None:
         if self.on_reject is not None:
@@ -258,7 +367,7 @@ class HassSource:
 
     def describe(self) -> dict:
         """Counters for the UI."""
-        return {
+        info = {
             "name": self.name,
             "enabled": self.enabled,
             "url": self.config.sources.hass.url,
@@ -268,4 +377,13 @@ class HassSource:
             "fixes": self.fixes,
             "errors": self.errors,
             "last_error": self.last_error,
+            "last_polled": self.last_polled,
         }
+        if self.schedule is None:
+            info["schedule"] = {
+                "enabled": False,
+                "interval_s": self.config.sources.hass.poll_interval_s,
+            }
+        else:
+            info["schedule"] = {"enabled": True, **self.schedule.describe(len(self.entities))}
+        return info

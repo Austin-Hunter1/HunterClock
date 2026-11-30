@@ -194,14 +194,71 @@ class GenericMqttSource(Strict):
     topic_prefix: str = "clock/location"
 
 
+class HassPollSchedule(Strict):
+    """When to ask Home Assistant where each person is.
+
+    Off by default, in which case ``poll_interval_s`` applies and every person
+    is polled together on that one interval.  Switched on, people are polled
+    one at a time, round robin, so that a full pass takes ``day_cycle_s`` in
+    the day and ``night_cycle_s`` at night.
+
+    The gap between two people is ``cycle / number of people`` -- with the six
+    hands this clock has, five minutes apart by day and ten at night.  Those
+    figures are arithmetic, not settings, so adding or removing a hand
+    re-spaces the rest.
+
+    Two reasons it is worth doing.  Six steppers starting together is the
+    worst case the power supply sees, and on an open-loop system a brown-out
+    mid-move loses steps silently rather than reporting anything.  And nobody
+    is watching the clock at four in the morning, so the hands moving then is
+    wear and risk spent on nobody.
+
+    It does **not** reduce how hard Home Assistant leans on Apple: reading
+    ``/api/states`` is a local read of Home Assistant's own state machine, and
+    it polls iCloud on a schedule of its own.
+    """
+
+    enabled: bool = False
+
+    #: Local time the daytime window opens and closes, ``HH:MM``.
+    day_start: str = "07:00"
+    day_end: str = "22:00"
+
+    #: IANA zone the window is read in.  Wall-clock, so it follows daylight
+    #: saving instead of drifting an hour twice a year.
+    timezone: str = "America/Chicago"
+
+    #: One full pass over everybody, in seconds.
+    day_cycle_s: float = Field(1800.0, gt=0)
+    night_cycle_s: float = Field(3600.0, gt=0)
+
+    @field_validator("day_start", "day_end")
+    @classmethod
+    def _check_time(cls, value: str) -> str:
+        from .sources.schedule import parse_hhmm
+
+        parse_hhmm(value)  # raises with a readable message
+        return value.strip()
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_zone(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("timezone must not be empty")
+        return text
+
+
 class HassSource(Strict):
     """Home Assistant REST polling (optional, lowest priority source)."""
 
     enabled: bool = False
     url: str = "http://homeassistant.local:8123"
     token_env: str = "HASS_TOKEN"
+    #: Used when ``schedule.enabled`` is false: everybody, on this interval.
     poll_interval_s: float = Field(120.0, gt=0)
     verify_tls: bool = True
+    schedule: HassPollSchedule = HassPollSchedule()
 
 
 class ManualSource(Strict):

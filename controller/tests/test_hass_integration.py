@@ -22,6 +22,7 @@ HTTP code path runs -- headers, status codes, JSON decoding -- without a port.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime
 
 import httpx
@@ -394,3 +395,162 @@ async def test_describe_shows_what_the_system_page_needs(hass):
     assert described["entities"] == 6
     assert described["fixes"] == 6
     assert described["errors"] == 0
+
+
+# -- the round-robin schedule, end to end ------------------------------------
+
+
+class RecordingSleep:
+    """An ``asyncio.sleep`` that records and advances a fake clock instead."""
+
+    def __init__(self, start):
+        self.now = start
+        self.waits: list[float] = []
+
+    async def __call__(self, seconds):
+        self.waits.append(seconds)
+        self.now = self.now + __import__("datetime").timedelta(seconds=seconds)
+        # Yield so the task can be cancelled between polls.
+        await asyncio.sleep(0)
+
+
+async def _run_round_robin(hass, start, polls):
+    """Drive the source's own loop for a number of polls, then stop it."""
+    sleeper = RecordingSleep(start)
+    hass._sleep = sleeper
+    hass.schedule._clock = lambda: sleeper.now
+    task = asyncio.create_task(hass._loop_round_robin())
+    for _ in range(2000):
+        await asyncio.sleep(0)
+        if len(hass.fake.requests) >= polls:
+            break
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    return sleeper
+
+
+@pytest.fixture
+def scheduled(hass):
+    """The same fake Home Assistant, with the round-robin schedule on."""
+    settings = hass.config.sources.hass.schedule
+    settings.enabled = True
+    settings.day_start = "07:00"
+    settings.day_end = "22:00"
+    settings.timezone = "America/Chicago"
+    settings.day_cycle_s = 1800.0
+    settings.night_cycle_s = 3600.0
+    hass.schedule = hass._build_schedule()
+    return hass
+
+
+async def test_each_person_is_polled_once_per_pass_and_in_turn(scheduled):
+    """Six people, one at a time, nobody skipped and nobody polled twice."""
+    start = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+    await _run_round_robin(scheduled, start, polls=6)
+    polled = scheduled.fake.requests[:6]
+    assert sorted(polled) == sorted(scheduled.entities)
+    assert len(set(polled)) == 6
+
+
+async def test_the_gap_is_five_minutes_during_the_day(scheduled):
+    # Noon UTC on 30 November is 06:00 Chicago -- before the window opens --
+    # so use a time that is unambiguously daytime there.
+    start = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)  # 12:00 Chicago
+    sleeper = await _run_round_robin(scheduled, start, polls=6)
+    assert sleeper.waits[:6] == [300.0] * 6
+
+
+async def test_the_gap_is_ten_minutes_at_night(scheduled):
+    start = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)  # 03:00 Chicago
+    sleeper = await _run_round_robin(scheduled, start, polls=6)
+    assert sleeper.waits[:6] == [600.0] * 6
+
+
+async def test_the_gap_stretches_when_the_window_closes_mid_pass(scheduled):
+    """Crossing into the evening slows the *next* gap, not the next pass.
+
+    Starting at 21:50 Chicago, the first gap is still five minutes; by the
+    second the window has closed and it should be ten. Nobody is skipped at
+    the boundary.
+    """
+    start = datetime(2026, 12, 1, 3, 50, tzinfo=UTC)  # 21:50 Chicago
+    sleeper = await _run_round_robin(scheduled, start, polls=4)
+    assert sleeper.waits[0] == 300.0
+    assert 600.0 in sleeper.waits[1:4]
+    assert len(set(scheduled.fake.requests[:4])) == 4
+
+
+async def test_no_two_hands_are_ever_commanded_in_the_same_instant(scheduled):
+    """The reason for all of this: one hand starts moving at a time.
+
+    Six steppers accelerating together is the worst case the power supply
+    sees, and a brown-out mid-move loses steps silently on an open-loop hand.
+    """
+    start = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
+    moments: list[float] = []
+    sleeper = RecordingSleep(start)
+    original = scheduled.on_fix
+
+    def record(slug, fix):
+        moments.append(sleeper.now.timestamp())
+        return original(slug, fix)
+
+    scheduled.on_fix = record
+    scheduled._sleep = sleeper
+    scheduled.schedule._clock = lambda: sleeper.now
+    task = asyncio.create_task(scheduled._loop_round_robin())
+    for _ in range(2000):
+        await asyncio.sleep(0)
+        if len(moments) >= 6:
+            break
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert len(moments) == 6
+    assert len(set(moments)) == 6, "two hands were commanded at the same instant"
+
+
+async def test_nobody_configured_does_not_spin(scheduled):
+    for person in scheduled.config.people:
+        person.hass_entity = None
+    start = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
+    sleeper = RecordingSleep(start)
+    scheduled._sleep = sleeper
+    scheduled.schedule._clock = lambda: sleeper.now
+    task = asyncio.create_task(scheduled._loop_round_robin())
+    for _ in range(50):
+        await asyncio.sleep(0)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert scheduled.fake.requests == []
+    # It idles a whole cycle rather than looping flat out -- and the idle
+    # wait respects day and night too, so once the fake clock has run on
+    # past 22:00 the gaps become the night cycle.
+    assert sleeper.waits
+    assert all(w in (1800.0, 3600.0) for w in sleeper.waits)
+    assert min(sleeper.waits) >= 1800.0
+
+
+async def test_one_entity_failing_does_not_stop_the_rotation(scheduled):
+    del scheduled.fake.states["person.caleb"]
+    start = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
+    await _run_round_robin(scheduled, start, polls=6)
+    # All six were attempted; the missing one was counted as an error.
+    assert len(set(scheduled.fake.requests[:6])) == 6
+    assert scheduled.errors >= 1
+
+
+async def test_with_the_schedule_off_everybody_is_polled_together(hass):
+    assert hass.schedule is None
+    await hass.poll_once()
+    assert len(hass.fake.requests) == 6
+
+
+async def test_describe_tells_the_system_page_what_it_is_doing(scheduled):
+    shape = scheduled.describe()["schedule"]
+    assert shape["enabled"] is True
+    assert shape["people"] == 6
+    assert shape["window"] == "07:00-22:00"
+    assert shape["cycle_s"] in (1800.0, 3600.0)

@@ -424,6 +424,54 @@ Guard it against the attribute being `null`, or you will publish
         value_template: "{{ state_attr('person.austin','latitude') is not none }}"
 ```
 
+### How often it asks
+
+By default every person is polled together on `poll_interval_s` (120 s). For
+a clock that is going to sit in a family room for years, `sources.hass.schedule`
+is the better shape:
+
+```yaml
+sources:
+  hass:
+    schedule:
+      enabled: true
+      day_start: "07:00"      # waking hours, local wall-clock
+      day_end: "22:00"
+      timezone: America/Chicago
+      day_cycle_s: 1800       # a full pass every 30 min
+      night_cycle_s: 3600     # every hour overnight
+```
+
+People are then polled **one at a time, round robin**, spaced so that a full
+pass takes one cycle. With six hands that is **five minutes apart by day and
+ten at night** — and those numbers are arithmetic (`cycle ÷ people`), not
+settings, so adding or removing a hand re-spaces the rest.
+
+Two reasons this is worth having:
+
+* **Six steppers starting together is the worst case the power supply sees.**
+  This is an open-loop system with no encoders, so a brown-out mid-move does
+  not report an error — it loses steps silently, and the clock is quietly
+  wrong until somebody re-zeros it. Staggering guarantees at most one hand
+  starts moving at a time.
+* **Nobody is looking at the clock at four in the morning.** The hands moving
+  then costs the same wear and the same risk for nobody.
+
+The window is **waking hours, not sunrise and sunset**. In Minnesota the sun
+sets at half past four in December, which is exactly when people are home and
+looking at the clock; a solar boundary would drop it to hourly polling at the
+busiest part of a winter afternoon. It is wall-clock local time, so it follows
+daylight saving rather than drifting an hour twice a year.
+
+**It does not reduce how hard Home Assistant leans on Apple.** Reading
+`/api/states` is a local read of Home Assistant's own state machine; Home
+Assistant polls iCloud on a schedule of its own that the clock knows nothing
+about. If Find My is being rate-limited, this is not the setting that fixes
+it. What it changes is how often *the clock* acts on what it finds.
+
+The System page shows which mode is running, whether it currently thinks it is
+day or night, and the gap between people.
+
 ### Which source wins
 
 All of them can run at once. `sources.priority` decides, defaulting to
