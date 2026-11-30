@@ -1195,6 +1195,33 @@ which have the schematic and the soldering.
     }
 
 
+def build_artifact_html():
+    """The same guide, shaped for publishing as a claude.ai Artifact.
+
+    Artifacts wrap the file in their own document skeleton, so this drops the
+    doctype/head/body wrapper, and the side gutter has to clear a phone's
+    system bars.  The page stays light-only on purpose: the colour chips have
+    to read as the actual wire colours, and white and grey do not survive being
+    re-themed.
+    """
+    page = build_html()
+    body = page[page.index("<body>") + len("<body>"):page.index("</body>")]
+    style = STYLE.replace(
+        ".wrap{max-width:60rem;margin:0 auto;padding:2.2rem 16px 4rem}",
+        ".wrap{max-width:60rem;margin:0 auto;padding-block:2.2rem 4rem;"
+        "padding-left:max(16px,env(safe-area-inset-left,0px));"
+        "padding-right:max(16px,env(safe-area-inset-right,0px))}",
+    )
+    return (
+        "<title>Last Fifteen Wires</title>\n"
+        '<meta name="claude:viewport-fit-sides" content="cover">\n'
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
+        "family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:"
+        'wght@400;500;600;700&display=swap">\n'
+        "<style>%s</style>\n%s" % (style, body)
+    )
+
+
 def render_pdf(html_path, pdf_path):
     """Print the page to PDF with the bundled headless Chromium."""
     import subprocess
@@ -1223,11 +1250,21 @@ def main(argv=None):
     """Write the HTML, and the PDF unless asked not to."""
     parser = argparse.ArgumentParser(description="Generate the final-hookup guide.")
     parser.add_argument("--no-pdf", action="store_true", help="skip the PDF")
+    parser.add_argument(
+        "--artifact",
+        metavar="PATH",
+        help="also write the Artifact-shaped variant of the page to PATH",
+    )
     args = parser.parse_args(argv)
 
     OUT_HTML.parent.mkdir(parents=True, exist_ok=True)
     OUT_HTML.write_text(build_html(), encoding="utf-8")
     print("wrote %s (%.1f kB)" % (OUT_HTML, OUT_HTML.stat().st_size / 1000))
+    if args.artifact:
+        target = Path(args.artifact)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(build_artifact_html(), encoding="utf-8")
+        print("wrote %s (%.1f kB)" % (target, target.stat().st_size / 1000))
     if not args.no_pdf:
         render_pdf(OUT_HTML, OUT_PDF)
         print("wrote %s (%.1f kB)" % (OUT_PDF, OUT_PDF.stat().st_size / 1000))
