@@ -189,6 +189,15 @@ function renderBanner(state) {
   if (unverified.length) {
     items.push(`<span class="item"><b>${unverified.length} hand${unverified.length > 1 ? "s" : ""} unverified</b> — <a href="/assist">zero them</a></span>`);
   }
+  /* Home Assistant can stop getting anything from iCloud while still calling
+     the integration "loaded" (an expired Apple sign-in). The only outside sign
+     is that no device tracker changes at all, so say so loudly. */
+  const hass = (state.sources || {}).hass;
+  if (hass && hass.quiet) {
+    if (!banner.className.includes("bad")) banner.className = "banner warn";
+    items.push(`<span class="item"><b>Home Assistant</b> no updates from any device for ${(hass.quiet_s / 3600).toFixed(1)} h — ` +
+      `iCloud may need signing in again (Settings → Devices &amp; services), then <a href="/globe">check now</a></span>`);
+  }
   items.push(`<span class="item">up ${formatUptime(state.uptime_s)}</span>`);
   if (pico.last_fault) {
     items.push(`<span class="item">fault: ${pico.last_fault.code}</span>`);

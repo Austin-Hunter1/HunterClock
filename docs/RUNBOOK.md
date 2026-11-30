@@ -362,6 +362,16 @@ When it does break:
 * fix it there (enter a fresh six-digit code), and the clock picks up again on
   its next poll with no restart.
 
+**Home Assistant may not tell you.** On the real clock (Nov 2026) Apple expired
+the sign-in and HA went on listing the integration as "loaded" for two days
+while fetching nothing. So the clock watches for it itself: when no
+`device_tracker` in HA has changed for `sources.hass.quiet_after_s` (3 h by
+default -- trackers carry battery level, so a quiet house still changes), the
+banner on every page says **"Home Assistant: no updates from any device"**.
+After re-signing in, the Globe page's **Check where everyone is now** button
+calls HA's `icloud.update` and reads everyone back about 20 s later, instead
+of waiting for the next scheduled poll.
+
 If you set up alerting (§2.1), a `stale` person is one of the conditions that
 can notify you, so you find out without looking.
 
