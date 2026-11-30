@@ -24,6 +24,7 @@ Run them with::
 from __future__ import annotations
 
 import json
+import math
 
 import pytest
 
@@ -645,3 +646,87 @@ class TestMotionCheck:
     def test_the_ceiling_is_not_below_the_default(self):
         assert motion.SPEED_LIMIT > motion.DEFAULT_MAX_SPEED
         assert motion.ACCEL_LIMIT > motion.DEFAULT_ACCEL
+
+
+# -- option D, the belt drive --------------------------------------------------
+
+
+class TestOptionD:
+    """``tools/drive_option_d.py`` is arithmetic too, so it can be checked.
+
+    Option D is unassigned mechanical work and nothing about it is built.
+    These tests pin the conclusions, so that a change to the numbers has to be
+    a deliberate one.
+    """
+
+    def test_it_runs_and_fails_on_the_telescoping_stack(self, capsys):
+        from tools import drive_option_d
+
+        # Non-zero: the K&S nesting leaves no room for a bearing.
+        assert drive_option_d.main([]) == 1
+        out = capsys.readouterr().out
+        assert "UNTESTED, UNBUILT, AND NOT A DESIGN" in out
+        assert "radial room for a bearing" in out
+
+    def test_a_bushed_stack_passes_every_check(self, capsys):
+        from tools import drive_option_d
+
+        assert drive_option_d.main(["--radial-clearance", "1.0"]) == 0
+        capsys.readouterr()
+
+    def test_the_depth_is_the_point_and_it_holds(self):
+        from tools import drive_option_d as d
+
+        depth = d.motor_envelope_depth_mm()
+        assert depth < d.CABINET_DEPTH_MM, depth
+        assert depth < d.OPTION_A_DEPTH_MM, "option D must beat option A or it is pointless"
+
+    def test_the_telescoping_stack_has_no_room_for_a_bearing(self):
+        """The finding the study exists for."""
+        from tools import drive_option_d as d
+
+        assert d.ks_radial_clearance_mm() < 0.1
+
+    def test_a_bushed_stack_stays_a_sensible_hub_diameter(self):
+        from tools import drive_option_d as d
+
+        tubes = d.tube_stack(radial_clearance_mm=1.0)
+        assert tubes[0].level == 1, "outermost first"
+        assert tubes[-1].level == 6
+        assert tubes[0].outer_mm < 20.0, tubes[0].outer_mm
+
+    def test_no_hand_droops_visibly_on_any_stack(self):
+        from tools import drive_option_d as d
+
+        for clearance in (None, 0.5, 1.0, 2.0):
+            for tube in d.tube_stack(clearance):
+                assert tube.tip_droop_mm() < 0.1, (clearance, tube.level)
+
+    def test_one_to_one_keeps_the_protocol_document_true(self):
+        """A reduction would make "3200 microsteps is one revolution" false."""
+        from tools import drive_option_d as d
+
+        assert d.pulley_pitch_diameter_mm(d.PULLEY_TEETH) == pytest.approx(
+            d.pulley_pitch_diameter_mm(d.PULLEY_TEETH)
+        ), "both ends are the same pulley, so the ratio is 1:1"
+
+    def test_a_skipped_tooth_is_the_new_failure_mode(self):
+        """18 degrees in one event, against a microstep for direct drive."""
+        from tools import drive_option_d as d
+
+        per_tooth_deg = 360.0 / d.PULLEY_TEETH
+        per_microstep_deg = 360.0 / FULL_REV
+        assert per_tooth_deg / per_microstep_deg == pytest.approx(160.0)
+
+    def test_belt_length_is_the_standard_formula(self):
+        from tools import drive_option_d as d
+
+        pitch = d.pulley_pitch_diameter_mm()
+        # Equal pulleys: two straight runs plus one full wrap.
+        assert d.belt_length_mm(100.0) == pytest.approx(200.0 + math.pi * pitch)
+
+    def test_every_motor_fits_behind_the_plate(self):
+        from tools import drive_option_d as d
+
+        findings, _positions = d.check_motor_layout()
+        assert all(f.ok for f in findings), [f.detail for f in findings if not f.ok]

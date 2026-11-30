@@ -432,3 +432,43 @@ hardware was connected in the session that wrote it. Specifically:
   or a tight bearing. `tools/bench.py check` and `late` are how the owner
   checks the three things this cannot: whether anything binds, whether the loop
   keeps up, and where the resonance actually is.
+* **Push 19** — option D costed, in `tools/drive_option_d.py`. `docs/CABINET-FIT.md`
+  lists it as the better answer "if there is appetite for the machining" with
+  the pulleys, belts and bearings undesigned; this is the arithmetic, not CAD,
+  and it does not touch `build_cad.py`.
+
+  **The depth works, comfortably.** 146 mm behind the dial against option A's
+  226 mm and the cabinet's 229 mm. Six 20T GT2 pulleys at 11 mm each set the
+  depth; the motors genuinely add none, which is the claim CABINET-FIT makes
+  for option D and it holds. Belts come out at 210–230 mm centre to centre,
+  which is stock GT2, though six custom runs want open belt and idler
+  tensioners rather than closed loops. Torque is nothing: holding a hand
+  horizontal is 2.93 mN·m, 0.46 N of belt tension, against 133 mN·m available.
+
+  **What does not work is the nesting, and option A has the same problem.** Six
+  layers of K&S telescoping brass — which is what the plan's bore cascade
+  already assumes, 7.14 mm and 3.18 mm being 9/32 in and 1/8 in — leave
+  **0.041 mm of radial clearance between layers**. A PTFE sleeve wants about
+  0.5 mm and a bronze bush about 1 mm, so there is no bearing of any kind
+  between tubes: every tube runs on its neighbours over the whole 100 mm
+  overlap. In an open-loop clock with no sensors that is the worst shape of
+  fault, because one hand dragging another is invisible and would show up only
+  as hands slowly agreeing with each other.
+
+  The fix is cheap and nobody has specified it: at 1.0 mm of radial clearance
+  per layer the stack still only reaches **16.7 mm outside diameter** against a
+  248 mm dial. That is the design decision option D turns on, and it changes
+  the hub boss on all six hands. Cantilever droop is a non-issue either way —
+  0.053 mm at the tip on the thinnest member.
+
+  One software consequence, worth stating before anything is built: **keep it
+  1:1.** `docs/PROTOCOL.md` states as a fact that 3200 microsteps is one
+  revolution because every hand is on its motor shaft, and a 1:1 belt keeps
+  that true. A reduction buys resolution the eye cannot use — one microstep is
+  already 0.226 mm at the tip. And option D adds a failure mode direct drive
+  does not have: a belt skipping one tooth is 18° (160 microsteps) in one
+  event, undetectable. Six belts to tension is the cost CABINET-FIT names; six
+  ways to lose 18° at once is the cost it does not.
+
+  Ten tests pin the conclusions. **Untested, unbuilt, and not a design** — no
+  tube cut, no pulley sourced, no belt measured.
