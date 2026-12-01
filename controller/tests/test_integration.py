@@ -8,6 +8,7 @@ these tests check the real command path, not a mock of it.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -328,3 +329,110 @@ async def test_the_simulator_and_the_firmware_share_one_planner(stack):
 
     assert stack.pico.core.mc.__class__ is motion.MotionController
     assert controller_motion is motion
+
+
+# -- a Pico that is not plugged in -------------------------------------------
+
+
+class TestAMissingPicoDoesNotFloodTheJournal:
+    """An unplugged Pico retries for ever; it must not *log* for ever.
+
+    Found on the real Pi, where ``/dev/weasley-pico`` did not exist and the
+    journal carried an identical WARNING every two seconds: about 43,000
+    lines a day, megabytes of writes to an SD card that had already lost data
+    once, and every other message buried underneath.
+
+    Retrying every two seconds is right -- a replugged Pico should come back
+    quickly. Saying so every two seconds is not.
+    """
+
+    def _link(self):
+        from clockd.picolink import PicoLink
+
+        def refuse():
+            raise OSError(2, "could not open port /dev/weasley-pico")
+
+        return PicoLink(refuse, reconnect_interval_s=2.0, channels=6)
+
+    def test_the_first_failure_is_always_reported(self):
+        link = self._link()
+        assert link._note_connect_failure("no such port", now=0.0)
+        assert link.connect_failures == 1
+
+    def test_the_same_failure_repeating_is_not(self):
+        link = self._link()
+        assert link._note_connect_failure("no such port", now=0.0)
+        # Two seconds apart, as the real reconnect loop would.
+        for i in range(1, 100):
+            assert not link._note_connect_failure("no such port", now=i * 2.0)
+        assert link.connect_failures == 100
+
+    def test_it_says_so_again_periodically_so_the_log_is_not_silent(self):
+        link = self._link()
+        link._note_connect_failure("no such port", now=0.0)
+        assert not link._note_connect_failure("no such port", now=299.0)
+        assert link._note_connect_failure("no such port", now=300.0)
+
+    def test_a_day_unplugged_costs_a_few_dozen_lines_not_tens_of_thousands(self):
+        """The number that matters, on a clock that may sit for months."""
+        link = self._link()
+        logged = sum(
+            1
+            for attempt in range(43_200)  # 24h at one attempt every 2s
+            if link._note_connect_failure("no such port", now=attempt * 2.0)
+        )
+        assert link.connect_failures == 43_200
+        assert logged <= 300, f"{logged} lines a day is still too many"
+        assert logged >= 24, "it should still say something regularly"
+
+    def test_a_different_failure_is_news_and_is_reported_at_once(self):
+        # The port appearing and then being refused is a different problem
+        # from it not existing, and hiding that behind the throttle would
+        # mean watching the wrong thing for five minutes.
+        link = self._link()
+        link._note_connect_failure("no such port", now=0.0)
+        assert not link._note_connect_failure("no such port", now=2.0)
+        assert link._note_connect_failure("permission denied", now=4.0)
+
+    def test_reconnecting_clears_the_run(self):
+        link = self._link()
+        for attempt in range(10):
+            link._note_connect_failure("no such port", now=attempt * 2.0)
+        assert link._clear_connect_failures() == 10
+        assert link.connect_failures == 0
+        # And the next failure after a good connection is news again.
+        assert link._note_connect_failure("no such port", now=100.0)
+
+    def test_the_retry_interval_itself_is_untouched(self):
+        # Only the talking is throttled. A Pico plugged back in must be
+        # picked up within a couple of seconds, not five minutes.
+        link = self._link()
+        assert link.reconnect_interval_s == 2.0
+
+    async def test_the_link_really_does_keep_retrying_while_quiet(self):
+        """Drive the actual supervise loop, not just the bookkeeping."""
+        import asyncio as aio
+
+        attempts = {"n": 0}
+
+        def refuse():
+            attempts["n"] += 1
+            raise OSError(2, "could not open port /dev/weasley-pico")
+
+        from clockd.picolink import PicoLink
+
+        link = PicoLink(refuse, reconnect_interval_s=0.01, channels=6)
+        await link.start()
+        try:
+            deadline = time.monotonic() + 2.0
+            while attempts["n"] < 20 and time.monotonic() < deadline:
+                await aio.sleep(0.01)
+        finally:
+            # close(), not stop(): on a PicoLink, stop() is the *motor* stop
+            # command and shutting the link down with it sends a motor stop
+            # to a Pico that is not there. PROGRESS.md records that trap from
+            # push 4; this test walked into it again.
+            await link.close()
+        assert attempts["n"] >= 20, "the link stopped retrying"
+        assert link.connect_failures >= 20
+        assert not link.connected

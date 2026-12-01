@@ -186,6 +186,17 @@ class SerialTransport(Transport):
         }
 
 
+def _describe_duration(seconds: float) -> str:
+    """"3 minutes", "2 hours" -- for a log line a tired person is reading."""
+    if seconds < 90:
+        return f"{seconds:.0f}s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} minutes"
+    if seconds < 172800:
+        return f"{seconds / 3600:.1f} hours".replace(".0 ", " ")
+    return f"{seconds / 86400:.1f} days".replace(".0 ", " ")
+
+
 class PicoLink:
     """Framed, sequenced, self-healing access to the Pico.
 
@@ -238,6 +249,14 @@ class PicoLink:
         self.needs_verification = True
         self.last_fault: dict[str, Any] | None = None
         self.last_error: str | None = None
+        #: How many connect attempts have failed in a row, and with what.
+        #: A Pico that is simply not plugged in fails every
+        #: ``reconnect_interval_s`` for as long as the clock is switched on,
+        #: and logging each one fills the journal with tens of thousands of
+        #: identical lines a day. See :meth:`_note_connect_failure`.
+        self.connect_failures = 0
+        self._last_failure_message: str | None = None
+        self._last_failure_logged_at: float = 0.0
         self.boot_count = 0
         self.connect_count = 0
         self.commands_sent = 0
@@ -294,7 +313,20 @@ class PicoLink:
                 raise
             except Exception as exc:
                 self.last_error = str(exc)
-                log.warning("Pico connect failed: %s", exc)
+                if self._note_connect_failure(str(exc)):
+                    if self.connect_failures == 1:
+                        log.warning("Pico connect failed: %s", exc)
+                    else:
+                        log.warning(
+                            "Pico still not reachable after %d attempts over %s: %s",
+                            self.connect_failures,
+                            _describe_duration(
+                                self.connect_failures * self.reconnect_interval_s
+                            ),
+                            exc,
+                        )
+                else:
+                    log.debug("Pico connect failed (%d): %s", self.connect_failures, exc)
                 await asyncio.sleep(self.reconnect_interval_s)
                 continue
             # The reader has to be running before anything is sent, or the
@@ -320,6 +352,56 @@ class PicoLink:
             if self._running:
                 await asyncio.sleep(self.reconnect_interval_s)
 
+    #: While a connect keeps failing the same way, say so again only this
+    #: often. Long enough that an unplugged Pico costs a handful of lines a
+    #: day rather than tens of thousands; short enough that somebody reading
+    #: the journal sees the problem is current rather than historical.
+    FAILURE_SUMMARY_S = 300.0
+
+    def _note_connect_failure(self, message: str, now: float | None = None) -> bool:
+        """Record a failed connect and decide whether to log it.
+
+        A Pico that is unplugged, or a udev rule that has not been applied,
+        fails every ``reconnect_interval_s`` for as long as the clock runs.
+        At the default two seconds that is about 43,000 identical lines a
+        day, which on a Raspberry Pi with persistent journald is megabytes of
+        writes to the SD card for no information at all -- and it buries
+        everything else in the log.
+
+        So: the first failure is said in full, a *different* failure is said
+        in full because it is news, and otherwise it is repeated at most
+        every :attr:`FAILURE_SUMMARY_S`, carrying the count so the line says
+        how long this has been going on.
+
+        Retrying is not slowed down. Only the talking about it is.
+
+        Args:
+            message: The exception text.
+            now: Monotonic seconds; injected by tests.
+
+        Returns:
+            Whether the caller should log this one.
+        """
+        moment = now if now is not None else time.monotonic()
+        changed = message != self._last_failure_message
+        self.connect_failures += 1
+        self._last_failure_message = message
+        if changed or self.connect_failures == 1:
+            self._last_failure_logged_at = moment
+            return True
+        if moment - self._last_failure_logged_at >= self.FAILURE_SUMMARY_S:
+            self._last_failure_logged_at = moment
+            return True
+        return False
+
+    def _clear_connect_failures(self) -> int:
+        """Forget the failure run, returning how long it was."""
+        count = self.connect_failures
+        self.connect_failures = 0
+        self._last_failure_message = None
+        self._last_failure_logged_at = 0.0
+        return count
+
     async def _connect(self) -> None:
         """Open a transport and introduce ourselves."""
         transport = self.transport_factory()
@@ -328,6 +410,9 @@ class PicoLink:
         self.connected = True
         self.connect_count += 1
         self.last_error = None
+        failed = self._clear_connect_failures()
+        if failed:
+            log.info("Pico connected after %d failed attempt(s)", failed)
         self._buffer.clear()
         log.info("Pico link up (%s)", transport.name)
         await self._notify_connection(True)
