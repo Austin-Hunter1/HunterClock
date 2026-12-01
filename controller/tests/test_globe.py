@@ -58,3 +58,35 @@ def test_the_ui_dict_carries_the_position():
     p.last_fix = fix(52.23, 21.01)
     ui = p.to_ui(stale_after_s=3600)
     assert (ui["lat"], ui["lon"]) == (52.23, 21.01)
+
+
+def test_a_distance_only_fix_has_no_position():
+    # A generic report with distance_km and no lat/lon is stored with home's
+    # coordinates as a placeholder; plotting (or printing) those would put the
+    # person at home.
+    p = person()
+    p.last_fix = Fix(lat=44.9, lon=-93.5, source="generic_mqtt", distance_km=800.0)
+    assert p.position() == (None, None)
+
+
+# -- the same position on the display nodes ------------------------------------
+
+
+def test_the_display_payload_carries_the_position_to_4_dp():
+    p = person()
+    p.last_fix = fix(52.229676, 21.012229)
+    payload = p.to_display_payload(stale_after_s=3600)
+    assert (payload["lat"], payload["lon"]) == (52.2297, 21.0122)
+
+
+def test_the_display_payload_follows_an_override():
+    p = person()
+    p.last_fix = fix(52.23, 21.01)
+    p.override = Override(expires_at=time.time() + 60, lat=10.0, lon=20.0)
+    payload = p.to_display_payload(stale_after_s=3600)
+    assert (payload["lat"], payload["lon"]) == (10.0, 20.0)
+
+
+def test_the_display_payload_has_null_coordinates_without_a_position():
+    payload = person().to_display_payload(stale_after_s=3600)
+    assert payload["lat"] is None and payload["lon"] is None

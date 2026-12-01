@@ -343,6 +343,10 @@ class PersonState:
         from . import geo
 
         distance = self.distance_km
+        # The coordinates the screens print around their rim, from the same
+        # position the Globe page plots. 4 dp is about 11 m, as precise as a
+        # phone fix and as many digits as fit on a 240 px ring.
+        lat, lon = self.position(now)
         return {
             "name": self.name,
             "status": self.display_status(stale_after_s, now),
@@ -353,19 +357,23 @@ class PersonState:
             "updated_iso": iso(self.last_seen),
             "text": self.display_text(stale_after_s, now),
             "place": clean_place(self.place),
+            "lat": round(lat, 4) if lat is not None else None,
+            "lon": round(lon, 4) if lon is not None else None,
             "color": self.color,
         }
 
     def position(self, now: float | None = None) -> tuple[float | None, float | None]:
-        """Where this person is, for the Globe page.
+        """Where this person is, for the Globe page and the display nodes.
 
         An active override with coordinates wins, exactly as it does for the
         hand. A distance-only override has no place on a map, so it yields
-        nothing rather than the real fix it is hiding.
+        nothing rather than the real fix it is hiding. A distance-only *fix*
+        (a generic report with distance_km and no lat/lon) carries home's
+        coordinates as a placeholder, so it yields nothing either.
         """
         if self.override is not None and self.override.active(now):
             return self.override.lat, self.override.lon
-        if self.last_fix is not None:
+        if self.last_fix is not None and self.last_fix.distance_km is None:
             return self.last_fix.lat, self.last_fix.lon
         return None, None
 
