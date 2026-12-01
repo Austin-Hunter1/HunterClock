@@ -23,6 +23,11 @@ simply goes stale.  A person entity also names its current tracker in a
 ``source`` attribute, which is recorded on the fix so the Logs page can say
 which one a hand is actually following today.
 
+The entity's *state* is its Home Assistant zone, and that is carried through
+as the fix's ``place``: a display node then reads "School" rather than "12 km
+away".  It costs nothing and sends nothing anywhere -- the zones were already
+drawn in Home Assistant by whoever set it up.
+
 A ``device_tracker`` with ``source_type: gps`` reports ``gps_accuracy`` in
 metres; one tracking by router or by geofence reports no coordinates at all,
 only ``home``/``not_home``, and those are reported as an error rather than
@@ -106,6 +111,14 @@ def parse_hass_state(
     via = attributes.get("source")
     origin = f"{entity_id} via {via}" if isinstance(via, str) and via else entity_id
 
+    # A person entity's *state* is the Home Assistant zone they are in:
+    # "home", "not_home", or whatever somebody named it -- "School",
+    # "Grandma's". That is a place name for free, with no reverse geocoding
+    # and without this clock sending anybody's position to a third party.
+    # clean_place() throws away the ones that are not places.
+    place = data.get("state")
+    place = place if isinstance(place, str) else None
+
     return ParseResult(
         person=person,
         fix=Fix(
@@ -117,6 +130,7 @@ def parse_hass_state(
             accuracy_m=number(attributes.get("gps_accuracy")),
             battery=number(attributes.get("battery_level")),
             topic=origin,
+            place=place,
         ),
     )
 

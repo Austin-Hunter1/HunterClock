@@ -482,6 +482,37 @@ it. What it changes is how often *the clock* acts on what it finds.
 The System page shows which mode is running, whether it currently thinks it is
 day or night, and the gap between people.
 
+### Place names on the little screens
+
+The display node beside each hand shows one line of text under the name. By
+default that is `HOME` or `340 km away`. If the person is inside a **Home
+Assistant zone**, it shows the zone instead: `School`, `Church`, `Grandma's`.
+
+Nothing needs flashing to get this. The text is published on the retained
+`clock/display/<person>` topic and the nodes already render whatever arrives,
+so a zone added in Home Assistant shows up on the next poll.
+
+To add one: **Settings → Areas & zones → Zones → Add zone**, drop the pin and
+name it. The name is what appears on the screen.
+
+A few things worth knowing:
+
+* **Sixteen characters.** The panels are 240 px and round, so a longer name is
+  cut with a trailing dot rather than running off both edges at once.
+* **ASCII only.** The nodes draw with the default font; an accent or an emoji
+  in a zone name is dropped rather than rendered as rubbish.
+* **No geocoding, ever.** The place name comes from zones you drew yourself.
+  This clock never sends anybody's position to a third-party lookup service,
+  and that is deliberate — it is tracking six family members.
+* **The hand ignores all of it.** Hands are driven by distance on the log
+  scale; this is only the words on the screen beside them.
+
+An automation publishing to `clock/location/<person>` can set one directly:
+
+```json
+{"lat": 44.95, "lon": -93.09, "acc": 20, "place": "School"}
+```
+
 ### Which source wins
 
 All of them can run at once. `sources.priority` decides, defaulting to

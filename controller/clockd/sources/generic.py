@@ -96,6 +96,9 @@ def parse_generic(
             ),
         )
 
+    place = data.get("place")
+    place = place if isinstance(place, str) else None
+
     return ParseResult(
         person=person,
         fix=Fix(
@@ -107,6 +110,10 @@ def parse_generic(
             accuracy_m=accuracy,
             battery=battery,
             topic=topic,
+            # Optional: an automation that already knows the person is at
+            # "School" can say so, and the display node shows that instead
+            # of a distance. Nothing is inferred from the coordinates.
+            place=place,
         ),
     )
 

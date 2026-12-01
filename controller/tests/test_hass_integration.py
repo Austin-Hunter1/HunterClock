@@ -554,3 +554,54 @@ async def test_describe_tells_the_system_page_what_it_is_doing(scheduled):
     assert shape["people"] == 6
     assert shape["window"] == "07:00-22:00"
     assert shape["cycle_s"] in (1800.0, 3600.0)
+
+
+# -- the zone name reaching the little screen --------------------------------
+
+
+async def test_a_home_assistant_zone_becomes_the_place_on_the_fix(hass):
+    """A person entity's *state* is its zone, and that is the place name.
+
+    No reverse geocoding, no third-party lookup, and nobody's position
+    leaves the house: the zones were already drawn in Home Assistant by
+    whoever set it up.
+    """
+    hass.fake.states["person.evan"]["state"] = "School"
+    await hass.poll_once()
+    by_slug = dict(hass.fixes_seen)
+    assert by_slug["evan"].place == "School"
+
+
+async def test_not_home_is_carried_but_is_not_a_place(hass):
+    # The parser passes the state through as-is; deciding it is not a place
+    # happens in one spot, clean_place, rather than being spread about.
+    from clockd.state import clean_place
+
+    await hass.poll_once()
+    by_slug = dict(hass.fixes_seen)
+    assert by_slug["evan"].place == "not_home"
+    assert clean_place(by_slug["evan"].place) is None
+
+
+async def test_the_zone_reaches_the_display_topic(stack):
+    """End to end: a zone in Home Assistant, words on the ESP32's screen.
+
+    This is the whole point of the feature, and the display topic is the
+    only thing the nodes read, so it is the thing worth asserting.
+    """
+    from clockd.state import Fix
+
+    engine = stack.engine
+    slug = next(iter(engine.people))
+    state = engine.people[slug]
+    await engine.on_fix(
+        slug,
+        Fix(lat=44.9537, lon=-93.0900, source="hass", place="School"),
+    )
+    await asyncio.sleep(0.05)
+    payload = stack.retained(f"clock/display/{slug}")
+    assert payload is not None
+    assert payload["text"] == "School"
+    assert payload["place"] == "School"
+    # And the hand is still driven by distance, not by the words.
+    assert state.target_deg is not None

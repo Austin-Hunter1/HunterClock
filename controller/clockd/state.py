@@ -69,6 +69,49 @@ def iso(timestamp: float | None) -> str | None:
     return datetime.fromtimestamp(timestamp, UTC).isoformat(timespec="seconds")
 
 
+#: Longest place name a display node can show on one line.
+#:
+#: The nodes draw it with ``setTextSize(2)`` at y=154 on a 240 px round
+#: panel, which is about twelve pixels a character across a chord roughly
+#: 215 px wide. Sixteen leaves a margin; longer gets cut rather than drawn
+#: off both edges of a circle.
+MAX_PLACE_LEN = 16
+
+#: Home Assistant states that are not a place: ``home`` has its own wording
+#: on the display, and the rest mean it does not know.
+NON_PLACES = frozenset({"", "home", "not_home", "unknown", "unavailable", "none", "null"})
+
+
+def clean_place(value: str | None) -> str | None:
+    """Turn a source's idea of a place into something a 240 px screen can show.
+
+    Home Assistant hands back whatever the zone is called, which is written
+    by a person and can be anything.  Three things have to happen to it:
+
+    * ``not_home`` and friends are not places.  ``home`` is one, but the
+      display has its own word for it, so it is filtered here too.
+    * The nodes draw with the default GFX font, which is ASCII.  A zone named
+      with an emoji or an accent renders as rubbish, so non-ASCII is dropped
+      rather than shown broken -- and if nothing survives, there is no place.
+    * It is cut to :data:`MAX_PLACE_LEN`, because the panel is round and text
+      that overruns disappears off both sides at once.
+
+    Returns:
+        The cleaned name, or ``None`` if there is no usable place in it.
+    """
+    if not value:
+        return None
+    text = str(value).strip().replace("_", " ")
+    if text.lower().replace(" ", "_") in NON_PLACES:
+        return None
+    text = "".join(char for char in text if 32 <= ord(char) < 127).strip()
+    if not text or text.lower().replace(" ", "_") in NON_PLACES:
+        return None
+    if len(text) > MAX_PLACE_LEN:
+        text = text[: MAX_PLACE_LEN - 1].rstrip() + "."
+    return text
+
+
 @dataclass
 class Fix:
     """One position report.
@@ -84,6 +127,11 @@ class Fix:
         topic: The MQTT topic or URL it arrived on, for the logs.
         distance_km: Pre-computed distance, used by a fake-distance override
             where there is no real position at all.
+        place: What the source calls where this person is -- a Home Assistant
+            zone name, ``School`` or ``Grandma's``. ``None`` when the source
+            does not know or the person is not in a named place. Never
+            derived from the coordinates here: this clock does no reverse
+            geocoding and sends no position to anybody.
     """
 
     lat: float
@@ -95,6 +143,7 @@ class Fix:
     battery: float | None = None
     topic: str | None = None
     distance_km: float | None = None
+    place: str | None = None
 
     def age_s(self, now: float | None = None) -> float:
         """How old the fix's own timestamp is, in seconds."""
@@ -117,6 +166,7 @@ class Fix:
             "battery",
             "topic",
             "distance_km",
+            "place",
         }
         return cls(**{k: v for k, v in data.items() if k in known})
 
@@ -180,6 +230,9 @@ class PersonState:
     last_seen: float | None = None
     accuracy_m: float | None = None
     battery: float | None = None
+    #: What the source calls where this person is, e.g. a Home Assistant
+    #: zone. Shown on the display node in place of a distance when set.
+    place: str | None = None
 
     verified: bool = False
     verified_at: float | None = None
@@ -237,12 +290,24 @@ class PersonState:
         return DISPLAY_AWAY
 
     def display_text(self, stale_after_s: float, now: float | None = None) -> str:
-        """The one line of text under the name on a display node."""
+        """The one line of text under the name on a display node.
+
+        A place name beats a distance whenever there is one.  "School" is
+        what somebody glancing at the clock actually wants to know; "12 km
+        away" is the same fact with the meaning taken out, and it is all the
+        clock can say when nobody has drawn a zone around the place.
+
+        The hand is unaffected either way -- it is driven by distance, and
+        this is only the words on the screen beside it.
+        """
         state = self.display_status(stale_after_s, now)
         if state == DISPLAY_UNKNOWN:
             return "no location yet"
         if state == DISPLAY_HOME:
             return "HOME"
+        place = clean_place(self.place)
+        if place:
+            return place
         distance = self.distance_km or 0.0
         if distance < 10:
             return f"{distance:.1f} km away"
@@ -266,6 +331,7 @@ class PersonState:
             "status": self.status(stale_after_s, now),
             "last_seen": iso(self.last_seen),
             "source": self.source,
+            "place": clean_place(self.place),
             "accuracy_m": self.accuracy_m,
             "verified": self.verified,
             "moving": self.moving,
@@ -286,6 +352,7 @@ class PersonState:
             else None,
             "updated_iso": iso(self.last_seen),
             "text": self.display_text(stale_after_s, now),
+            "place": clean_place(self.place),
             "color": self.color,
         }
 

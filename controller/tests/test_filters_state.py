@@ -303,7 +303,7 @@ def test_state_payload_shape():
     )
     assert set(payload) == {
         "name", "distance_km", "target_deg", "actual_deg", "status",
-        "last_seen", "source", "accuracy_m", "verified", "moving", "level",
+        "last_seen", "source", "place", "accuracy_m", "verified", "moving", "level",
     }
     assert payload["last_seen"].endswith("+00:00")
 
@@ -417,3 +417,126 @@ def test_to_ui_is_json_safe():
     json.dumps(payload)  # must not raise
     assert payload["slug"] == "evan"
     assert payload["override"] is not None
+
+
+# -- the place name on a display node ----------------------------------------
+
+
+class TestThePlaceOnADisplay:
+    """What the little screen beside a hand says.
+
+    "School" is what somebody glancing at the clock wants to know. "12 km
+    away" is the same fact with the meaning removed, and it is all the clock
+    can say when nobody has drawn a zone around the place.
+
+    The hand is unaffected throughout: it is driven by distance, and this is
+    only the words on the screen next to it.
+    """
+
+    def test_a_zone_name_beats_a_distance(self):
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "School"
+        assert state.display_text(STALE_AFTER, NOW) == "School"
+
+    def test_without_a_zone_it_still_says_the_distance(self):
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = None
+        assert state.display_text(STALE_AFTER, NOW) == "12 km away"
+
+    def test_home_keeps_its_own_word(self):
+        # The display has a word for home already, and it is better than the
+        # zone name "home".
+        state = person(distance_km=0.1, accuracy_m=10.0)
+        state.place = "home"
+        assert state.display_text(STALE_AFTER, NOW) == "HOME"
+
+    @pytest.mark.parametrize("value", ["not_home", "unknown", "unavailable", "none", ""])
+    def test_home_assistant_non_places_are_not_places(self, value):
+        # These are Home Assistant saying it does not know, not a location.
+        # Showing "not home" on a portrait would be worse than a distance.
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = value
+        assert state.display_text(STALE_AFTER, NOW) == "12 km away"
+
+    def test_a_place_survives_going_stale(self):
+        # A hand that has gone stale still points somewhere, and "School"
+        # with "updated 7 h ago" underneath says more than a bare distance.
+        state = person(distance_km=12.0, accuracy_m=10.0, last_seen=NOW - 50_000)
+        state.place = "School"
+        assert state.display_text(STALE_AFTER, NOW) == "School"
+
+    def test_a_place_cannot_overflow_a_round_240_pixel_screen(self):
+        from clockd.state import MAX_PLACE_LEN
+
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "The Very Long Name Of Somewhere"
+        text = state.display_text(STALE_AFTER, NOW)
+        assert len(text) <= MAX_PLACE_LEN
+        assert text.endswith(".")
+
+    def test_non_ascii_is_dropped_rather_than_drawn_as_rubbish(self):
+        # The nodes use the default GFX font, which is ASCII. An accent or an
+        # emoji renders as garbage, so it is removed.
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "Café ☕"
+        assert state.display_text(STALE_AFTER, NOW) == "Caf"
+
+    def test_a_place_that_is_only_non_ascii_falls_back_to_the_distance(self):
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "☕☕☕"
+        assert state.display_text(STALE_AFTER, NOW) == "12 km away"
+
+    def test_underscores_become_spaces(self):
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "Grandmas_House"
+        assert state.display_text(STALE_AFTER, NOW) == "Grandmas House"
+
+    def test_no_location_at_all_still_says_so(self):
+        state = person(distance_km=None, last_seen=None)
+        state.place = "School"
+        assert state.display_text(STALE_AFTER, NOW) == "no location yet"
+
+    def test_the_display_payload_carries_both_the_text_and_the_raw_place(self):
+        # text is what the node draws; place is there for the web UI, which
+        # has room to show it next to the distance rather than instead of it.
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "School"
+        payload = state.to_display_payload(STALE_AFTER, NOW)
+        assert payload["text"] == "School"
+        assert payload["place"] == "School"
+        assert payload["distance_km"] == 12.0
+
+    def test_the_payload_place_is_cleaned_not_raw(self):
+        state = person(distance_km=12.0, accuracy_m=10.0)
+        state.place = "not_home"
+        assert state.to_display_payload(STALE_AFTER, NOW)["place"] is None
+
+
+class TestCleanPlace:
+    """The cleaner on its own, including what a person might type."""
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("School", "School"),
+            ("  School  ", "School"),
+            ("Grandma's", "Grandma's"),
+            ("work", "work"),
+            ("NOT_HOME", None),
+            ("Not Home", None),
+            (None, None),
+            ("", None),
+            ("   ", None),
+        ],
+    )
+    def test_cases(self, raw, expected):
+        from clockd.state import clean_place
+
+        assert clean_place(raw) == expected
+
+    def test_it_never_returns_something_too_long(self):
+        from clockd.state import MAX_PLACE_LEN, clean_place
+
+        for length in range(1, 80):
+            out = clean_place("x" * length)
+            assert out is None or len(out) <= MAX_PLACE_LEN

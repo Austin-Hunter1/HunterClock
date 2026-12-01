@@ -291,6 +291,7 @@ class Engine:
         state.last_fix = fix
         state.last_seen = fix.ts
         state.source = fix.source
+        state.place = fix.place
         state.accuracy_m = fix.accuracy_m
         state.battery = fix.battery
         state.distance_km = distance
@@ -631,6 +632,7 @@ class Engine:
         state.distance_km = distance
         state.target_deg = angle
         state.source = "manual"
+        state.place = None
         state.last_seen = time.time()
         self.events.action(
             f"{person.name}: override -> {distance:.1f} km ({angle:.1f} deg) for {ttl:.0f} s",
