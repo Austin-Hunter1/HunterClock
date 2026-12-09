@@ -1,0 +1,399 @@
+<title>Weasley Clock Display Nodes</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: a workbench. Panels rendered 1:1 from the firmware's own draw
+   routine, laid out in two rows so today and with-zones sit side by side. */
+:root {
+  --bg: #efe9dd;
+  --surface: #faf6ee;
+  --line: #d6cab2;
+  --fg: #231c12;
+  --muted: #6f6351;
+  --brass: #8a6220;
+
+  /* The panel palette is not themed: these are the literal RGB565 colours
+     the nodes draw, converted. The screens are black in any room. */
+  --panel: #000000;
+  --dev-ink: #ffffff;
+  --dev-dim: #838183;
+  --dev-brass: #c5954a;
+  --dev-ok: #39b631;
+  --dev-warn: #ff8100;
+
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: Inter, system-ui, -apple-system, sans-serif;
+  --mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15120d;
+    --surface: #1f1a13;
+    --line: #3a3024;
+    --fg: #f1e9dc;
+    --muted: #a3947c;
+    --brass: #d2a658;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15120d;
+  --surface: #1f1a13;
+  --line: #3a3024;
+  --fg: #f1e9dc;
+  --muted: #a3947c;
+  --brass: #d2a658;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--body);
+  line-height: 1.55;
+}
+.wrap {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding-block: 2.5rem 4rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+h1 {
+  font-family: var(--display);
+  font-size: clamp(1.6rem, 4vw, 2.3rem);
+  line-height: 1.15;
+  margin: 0 0 .4rem;
+  text-wrap: balance;
+  letter-spacing: -.015em;
+}
+.lede { color: var(--muted); margin: 0 0 .4rem; max-width: 46rem; }
+.spec {
+  font-family: var(--mono);
+  font-size: .76rem;
+  color: var(--muted);
+  margin: 0 0 2.5rem;
+}
+h2 {
+  font-family: var(--display);
+  font-size: 1.05rem;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--brass);
+  margin: 0 0 .25rem;
+}
+.sub { color: var(--muted); font-size: .9rem; margin: 0 0 1.25rem; max-width: 44rem; }
+section { margin-bottom: 3rem; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1.5rem 1rem;
+}
+.node { display: flex; flex-direction: column; align-items: center; gap: .5rem; min-width: 0; }
+.panel {
+  width: 100%;
+  max-width: 180px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--panel);
+  /* The gilt bezel the panel sits in. */
+  box-shadow: 0 0 0 5px #6b4e1d, 0 0 0 7px #caa15c, 0 6px 18px rgb(0 0 0 / .45);
+}
+.panel svg { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.cap { font-size: .72rem; color: var(--muted); font-family: var(--mono); text-align: center; }
+
+.two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 2rem;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1.25rem;
+  min-width: 0;
+}
+.card h3 {
+  font-family: var(--display);
+  font-size: .95rem;
+  margin: 0 0 .15rem;
+}
+.card .note { color: var(--muted); font-size: .84rem; margin: 0 0 1.1rem; }
+
+/* The live name tester. */
+.try { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.75rem; align-items: start; }
+@media (max-width: 640px) { .try { grid-template-columns: minmax(0, 1fr); } }
+label {
+  display: block;
+  font-size: .72rem;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+  margin-bottom: .4rem;
+}
+input[type=text] {
+  width: 100%;
+  padding: .7rem .85rem;
+  font-size: 1rem;
+  font-family: var(--body);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+input[type=text]:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
+.chip {
+  font: inherit; font-size: .78rem;
+  padding: .3rem .6rem;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.chip:hover { color: var(--fg); border-color: var(--brass); }
+.chip:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.verdict { margin-top: 1rem; font-size: .88rem; display: grid; gap: .35rem; }
+.verdict div { display: flex; gap: .5rem; align-items: baseline; }
+.verdict b { font-family: var(--mono); font-weight: 600; font-size: .8rem; color: var(--muted); min-width: 5.5rem; }
+.verdict code { font-family: var(--mono); font-size: .85rem; }
+.ok { color: var(--dev-ok); }
+.cut { color: var(--dev-warn); }
+
+ul.rules { margin: 0; padding-left: 1.1rem; color: var(--muted); font-size: .88rem; }
+ul.rules li { margin-bottom: .45rem; }
+ul.rules b { color: var(--fg); font-weight: 600; }
+footer {
+  border-top: 1px solid var(--line);
+  padding-top: 1.25rem;
+  color: var(--muted);
+  font-size: .82rem;
+}
+code.k { font-family: var(--mono); font-size: .85em; color: var(--brass); }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+
+<div class="wrap">
+  <h1>What the display nodes will say</h1>
+  <p class="lede">
+    Each hand has a 240&nbsp;px round panel beside it. These are drawn from the
+    node firmware's own routine, at the real coordinates, in the real colours,
+    with the positions your clock is reporting now.
+  </p>
+  <p class="spec">
+    ring r110&ndash;118 · name y76 size2 · text y154 size2 · age y178 size1 · link dot y214
+  </p>
+
+  <section>
+    <h2>Today</h2>
+    <p class="sub">
+      Nobody is inside a Home Assistant zone yet, so every away hand falls back
+      to a distance. This is what the screens show right now.
+    </p>
+    <div class="grid" id="before"></div>
+  </section>
+
+  <section>
+    <h2>Once zones exist</h2>
+    <p class="sub">
+      The same six panels, same positions, same hands — with a zone drawn around
+      each place in Home Assistant. Nothing is re-flashed: the text arrives on
+      the retained <code class="k">clock/display/&lt;person&gt;</code> topic the
+      nodes already subscribe to.
+    </p>
+    <div class="grid" id="after"></div>
+  </section>
+
+  <section>
+    <h2>Will the name fit?</h2>
+    <p class="sub">
+      Type a zone name as you would enter it in Home Assistant. The panel renders
+      it under the same rules the controller applies.
+    </p>
+    <div class="two">
+      <div class="card">
+        <div class="try">
+          <div>
+            <label for="zone">Zone name</label>
+            <input type="text" id="zone" value="Grandma's House" autocomplete="off" spellcheck="false">
+            <div class="chips" id="chips"></div>
+            <div class="verdict" id="verdict"></div>
+          </div>
+          <div class="node" style="width:150px">
+            <div class="panel"><svg id="try-panel" viewBox="0 0 240 240" role="img" aria-label="Preview panel"></svg></div>
+            <div class="cap">live preview</div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>The rules</h3>
+        <p class="note">All applied in one place, <code class="k">clean_place()</code>.</p>
+        <ul class="rules">
+          <li><b>16 characters.</b> The panel is round, so an overrun vanishes off
+            both edges at once rather than running past one. Longer names are cut
+            with a trailing dot.</li>
+          <li><b>ASCII only.</b> The nodes draw with the default GFX font. An
+            accent or an emoji renders as rubbish, so it is dropped — and if
+            nothing survives, the distance is shown instead.</li>
+          <li><b>not_home, unknown, unavailable</b> are Home Assistant saying it
+            does not know. They are not places, so they fall back to a distance.</li>
+          <li><b>home</b> is a zone, but the display has its own word for it.</li>
+          <li><b>Underscores become spaces.</b></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    Distances and ring fills are the live values from
+    <code class="k">clock/state/&lt;person&gt;</code>. The ring is the log-scale
+    distance fraction, the same mapping that drives the hand — the words never
+    affect where a hand points.
+  </footer>
+</div>
+
+<script>
+// Device constants, read off firmware/esp32/src/main.cpp.
+const DEV = { ink: "#ffffff", dim: "#838183", brass: "#c5954a", warn: "#ff8100", ok: "#39b631" };
+const CHAR_W = 12;              // default GFX font, 6px advance at setTextSize(2)
+const MAX_PLACE_LEN = 16;
+const NON_PLACES = new Set(["", "home", "not_home", "unknown", "unavailable", "none", "null"]);
+
+function statusColour(status) {
+  if (status === "home") return DEV.ok;
+  if (status === "stale") return DEV.warn;
+  if (status === "unknown") return DEV.dim;
+  return DEV.brass;
+}
+
+// A direct port of clockd.state.clean_place, so the preview cannot drift
+// from what the controller actually sends.
+function cleanPlace(value) {
+  if (!value) return null;
+  let text = String(value).trim().replace(/_/g, " ");
+  if (NON_PLACES.has(text.toLowerCase().replace(/ /g, "_"))) return null;
+  text = Array.from(text).filter(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) < 127).join("").trim();
+  if (!text || NON_PLACES.has(text.toLowerCase().replace(/ /g, "_"))) return null;
+  if (text.length > MAX_PLACE_LEN) text = text.slice(0, MAX_PLACE_LEN - 1).trimEnd() + ".";
+  return text;
+}
+
+function displayText(person) {
+  if (person.status === "unknown") return "no location yet";
+  if (person.status === "home") return "HOME";
+  const place = cleanPlace(person.place);
+  if (place) return place;
+  const d = person.distance_km || 0;
+  return d < 10 ? d.toFixed(1) + " km away" : Math.round(d) + " km away";
+}
+
+// The ring: two grey circles r110/r118, then an arc from 12 o'clock.
+function ringPath(fraction) {
+  const cx = 120, cy = 120, ro = 118, ri = 110;
+  const f = Math.max(0, Math.min(1, fraction));
+  if (f <= 0) return "";
+  if (f >= 0.9999) {
+    return `M ${cx-ro} ${cy} A ${ro} ${ro} 0 1 1 ${cx+ro} ${cy} A ${ro} ${ro} 0 1 1 ${cx-ro} ${cy} Z
+            M ${cx-ri} ${cy} A ${ri} ${ri} 0 1 0 ${cx+ri} ${cy} A ${ri} ${ri} 0 1 0 ${cx-ri} ${cy} Z`;
+  }
+  const a0 = -Math.PI / 2, a1 = a0 + f * 2 * Math.PI;
+  const large = f > 0.5 ? 1 : 0;
+  const p = (r, a) => [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  const [x1, y1] = p(ro, a0), [x2, y2] = p(ro, a1);
+  const [x3, y3] = p(ri, a1), [x4, y4] = p(ri, a0);
+  return `M ${x1} ${y1} A ${ro} ${ro} 0 ${large} 1 ${x2} ${y2}
+          L ${x3} ${y3} A ${ri} ${ri} 0 ${large} 0 ${x4} ${y4} Z`;
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function renderPanel(person) {
+  const colour = statusColour(person.status);
+  const text = displayText(person);
+  // Monospace at 20px gives a 12px advance, matching the device's glyph pitch.
+  const mono = `font-family:'SFMono-Regular',Menlo,Consolas,'Liberation Mono',monospace`;
+  return `
+    <circle cx="120" cy="120" r="120" fill="#000"/>
+    <circle cx="120" cy="120" r="118" fill="none" stroke="${DEV.dim}" stroke-width="1"/>
+    <circle cx="120" cy="120" r="110" fill="none" stroke="${DEV.dim}" stroke-width="1"/>
+    ${ringPath(person.fraction) ? `<path d="${ringPath(person.fraction)}" fill="${colour}"/>` : ""}
+    <text x="120" y="76" fill="${DEV.ink}" font-size="20" ${mono}
+          text-anchor="middle" dominant-baseline="middle">${esc(person.name)}</text>
+    <text x="120" y="154" fill="${colour}" font-size="20" ${mono}
+          text-anchor="middle" dominant-baseline="middle">${esc(text)}</text>
+    <text x="120" y="178" fill="${DEV.dim}" font-size="10" ${mono}
+          text-anchor="middle" dominant-baseline="middle">updated just now</text>
+    <circle cx="120" cy="214" r="3" fill="${DEV.ok}"/>`;
+}
+
+// Live values from clock/state/<person>, 30 Nov.
+const PEOPLE = [
+  { name: "Becky",  distance_km: 0.006,   fraction: 0,      status: "home" },
+  { name: "Evan",   distance_km: 0.007,   fraction: 0,      status: "home" },
+  { name: "Elijah", distance_km: 0.004,   fraction: 0,      status: "home" },
+  { name: "Caleb",  distance_km: 550.588, fraction: 0.6372, status: "away" },
+  { name: "Austin", distance_km: 1108.45, fraction: 0.7079, status: "away" },
+  { name: "Micah",  distance_km: 2341.39, fraction: 0.7834, status: "away" },
+];
+
+// Plausible zones for the same positions, to show the difference.
+const ZONES = { Caleb: "Wheaton", Austin: "Boulder", Micah: "Corvallis" };
+
+function nodeMarkup(person, caption) {
+  return `<div class="node">
+    <div class="panel"><svg viewBox="0 0 240 240" role="img"
+      aria-label="${esc(person.name)}: ${esc(displayText(person))}">${renderPanel(person)}</svg></div>
+    <div class="cap">${esc(caption)}</div>
+  </div>`;
+}
+
+document.getElementById("before").innerHTML = PEOPLE.map(p =>
+  nodeMarkup(p, p.distance_km < 1 ? "at home" : p.distance_km.toFixed(0) + " km")).join("");
+
+document.getElementById("after").innerHTML = PEOPLE.map(p =>
+  nodeMarkup({ ...p, place: ZONES[p.name] },
+             ZONES[p.name] ? "zone: " + ZONES[p.name] : "at home")).join("");
+
+// -- the tester ------------------------------------------------------------
+const input = document.getElementById("zone");
+const panel = document.getElementById("try-panel");
+const verdict = document.getElementById("verdict");
+const EXAMPLES = ["School", "Church", "Grandma's House", "Work", "not_home", "Café ☕", "Minnetonka Middle School West"];
+
+function updateTry() {
+  const raw = input.value;
+  const place = cleanPlace(raw);
+  const person = { name: "Caleb", distance_km: 550.588, fraction: 0.6372, status: "away", place };
+  const shown = displayText(person);
+  panel.innerHTML = renderPanel(person);
+  panel.setAttribute("aria-label", "Preview: " + shown);
+
+  const width = shown.length * CHAR_W;
+  const cut = place && raw.trim().replace(/_/g, " ").length > MAX_PLACE_LEN;
+  const dropped = !place && raw.trim() !== "";
+  verdict.innerHTML = `
+    <div><b>shows</b><code class="${place ? "ok" : "cut"}">${esc(shown)}</code></div>
+    <div><b>length</b><code>${shown.length} chars &middot; ${width} px of 215 usable</code></div>
+    <div><b>result</b><code class="${cut || dropped ? "cut" : "ok"}">${
+      dropped ? "not a place &mdash; falls back to the distance"
+      : cut ? "too long &mdash; cut to fit"
+      : "fits"}</code></div>`;
+}
+
+document.getElementById("chips").innerHTML = EXAMPLES.map(e =>
+  `<button class="chip" type="button" data-v="${esc(e)}">${esc(e)}</button>`).join("");
+document.getElementById("chips").addEventListener("click", e => {
+  const b = e.target.closest(".chip");
+  if (!b) return;
+  input.value = b.dataset.v;
+  updateTry();
+});
+input.addEventListener("input", updateTry);
+updateTry();
+</script>
