@@ -566,3 +566,16 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
 
   All six vendored map files are served by the clock itself. A clock on a
   house network with no route out still draws its own map.
+
+* **Push 25 (Pi)** — lakes, which were missing and nobody had noticed because
+  something else was standing in for them. `world-50m.json` carries no lakes
+  at all: its land object has two interior rings in the entire world. What
+  looked like the Great Lakes when zoomed in was the US state mesh tracing
+  where their shores would be, an outline with nothing inside it.
+
+  Natural Earth's own scalerank was no help in choosing which of the 405 to
+  draw — it puts Keuka Lake and Shasta Lake in its top tier and leaves Lake
+  Superior out of it — so each lake is measured instead, with the geodesic
+  area formula, and revealed by size as you zoom. The check that it worked:
+  the measurement puts Superior at 82,304 km² against a real 82,100.
+
