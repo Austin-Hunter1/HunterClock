@@ -6,7 +6,7 @@
 #   ./deploy/homeassistant/setup.sh --restore FILE.tgz    rebuild from a backup.sh archive
 #   ./deploy/homeassistant/setup.sh --from-container NAME copy /config out of a running
 #                                                         container (even one on tmpfs)
-#   options: --version 2026.11.3   --size 1G
+#   options: --version 2026.12.1   --size 1G
 #
 # What it sets up, and why (deploy/homeassistant/README.md has the long version):
 #
@@ -42,7 +42,15 @@ NAME=homeassistant
 IMG=/srv/ha-config.img
 MNT=/srv/homeassistant
 SIZE=1G
-VERSION=2026.11.3
+# 2026.11.x cannot re-authenticate iCloud: Apple sends the verification code,
+# Home Assistant insists it failed to, and device tracking stops dead until
+# somebody notices. core#191374, open since 9 November with no maintainer
+# reply, and the fix for it (core#194291) is still a draft. 2026.12.1 carries
+# a different iCloud change -- "Recover iCloud sessions rejected during
+# setup", core#194535 -- and re-authentication worked again on this clock
+# immediately after upgrading to it. Do not pin back below 2026.12.1 without
+# checking whether that is still true.
+VERSION=2026.12.1
 RESTORE=""
 FROM=""
 DROPIN=/etc/systemd/system/docker.service.d/ha-config-mount.conf

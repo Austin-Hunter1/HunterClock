@@ -375,6 +375,47 @@ of waiting for the next scheduled poll.
 If you set up alerting (§2.1), a `stale` person is one of the conditions that
 can notify you, so you find out without looking.
 
+#### When it says "Failed to send verification code"
+
+This one is worth recognising, because it looks like your password is wrong
+and it is not. Apple sends the six-digit code to a trusted device, you can
+see it on your phone, and Home Assistant refuses it with:
+
+```
+Failed to send verification code
+```
+
+It is a Home Assistant bug, not an Apple one:
+[core#191374](https://github.com/home-assistant/core/issues/191374), open
+since 9 November 2026 with no maintainer reply, against 2026.11.x. Apple
+reports an MFA challenge without naming the delivery method, and the
+integration treats that as unusable and throws the session away. The fix for
+it, [core#194291](https://github.com/home-assistant/core/pull/194291), was
+still a draft in December.
+
+**What worked here:** upgrading to **2026.12.1**, which carries a different
+iCloud change ("Recover iCloud sessions rejected during setup",
+core#194535). Re-authentication succeeded straight after and all six people
+were fresh within half an hour.
+
+```bash
+sudo ./deploy/homeassistant/setup.sh --version 2026.12.1
+```
+
+`deploy/homeassistant/setup.sh` is pinned to 2026.12.1 for this reason. Do
+not pin it back below that without checking the issue again.
+
+Things that did **not** work, reported by others on the issue: deleting the
+iCloud data under `.storage`, and entering a code from a different device.
+One person reported that waiting a day sometimes clears it, which is
+consistent with Apple rate-limiting repeated attempts — so if an upgrade
+does not fix it, stop trying for a while rather than hammering it.
+
+**This is the failure mode that makes Find My route 2 rather than route 1.**
+It needs somebody with the Apple password to notice and act, which on a clock
+in another state means it can be down for weeks. If a hand matters, put
+OwnTracks on that phone as well.
+
 #### What about iCloud3, hass-FindMy and the rest?
 
 There are third-party Home Assistant integrations that go at Apple harder than
