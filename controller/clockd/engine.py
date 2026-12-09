@@ -879,6 +879,35 @@ class Engine:
 
     # -- views for the UI ------------------------------------------------
 
+    def _person_ui(self, state, stale_after: float, now: float) -> dict[str, Any]:
+        """One person for the UI, plus when their next refresh is due.
+
+        The countdown lives here rather than on :class:`PersonState` because
+        it belongs to whichever source is feeding that hand, and the state
+        object knows nothing about sources.
+        """
+        item = state.to_ui(stale_after, now)
+        item["next_update_s"] = self._next_update_s(state, now)
+        return item
+
+    def _next_update_s(self, state, now: float) -> float | None:
+        """Seconds until this hand's source refreshes it, if it is on a clock.
+
+        ``None`` for a hand nobody polls for: an override in force, a person
+        fed by OwnTracks or the generic topic, or a source that is switched
+        off.  Those update when a phone decides to say something, which is
+        not a countdown.
+        """
+        if state.override is not None and state.override.active(now):
+            return None
+        person = next((p for p in self.config.people if p.slug == state.slug), None)
+        if person is None or not person.hass_entity:
+            return None
+        source = self.sources.get("hass")
+        if source is None or not hasattr(source, "next_poll_in"):
+            return None
+        return source.next_poll_in(person.hass_entity, now)
+
     def snapshot(self) -> dict[str, Any]:
         """Everything the UI needs in one object, for the dashboard and the WS."""
         self.refresh_positions()
@@ -896,7 +925,7 @@ class Engine:
             },
             "uptime_s": round(now - self.started_at, 1),
             "version": _version(),
-            "people": [state.to_ui(stale_after, now) for state in self.people.values()],
+            "people": [self._person_ui(state, stale_after, now) for state in self.people.values()],
             "pico": self.link.describe(),
             "mqtt": self.bus.describe(),
             "sources": {name: source.describe() for name, source in self.sources.items()},

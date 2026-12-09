@@ -34,6 +34,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
 
 from .. import config as config_module
 from ..config import ClockConfig, ConfigError, dump_config, parse_config
@@ -160,6 +161,11 @@ def create_app(
     auth = Authenticator.from_config(config, sim=sim)
     templates = Jinja2Templates(directory=str(TEMPLATES))
     app = FastAPI(title=config.web.title, docs_url=None, redoc_url=None)
+    # The globe ships a 1:50m world map, which is 739 KB of JSON and 231 KB
+    # gzipped. Over Tailscale from a phone that is the difference between a
+    # page that opens and one that appears to hang. Everything else the UI
+    # serves is small enough that the threshold never fires.
+    app.add_middleware(GZipMiddleware, minimum_size=2048)
     app.state.engine = engine
     app.state.auth = auth
     app.state.sim = sim

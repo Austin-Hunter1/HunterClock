@@ -182,6 +182,12 @@ class HassSource:
         # Injected so a test can put a day of polling through the loop
         # without waiting for one.
         self._sleep = sleep if sleep is not None else asyncio.sleep
+        #: When the next poll is due, unix seconds, and who it is for. The
+        #: dashboard shows a countdown per hand, and with a round robin that
+        #: is a different answer for each of them: the person whose turn is
+        #: next is minutes away, the one just polled is a whole cycle away.
+        self._due_at: float | None = None
+        self._next_index: int = 0
         self.schedule = self._build_schedule(clock)
 
     def _build_schedule(self, clock=None):
@@ -267,6 +273,7 @@ class HassSource:
                 self.errors += 1
                 self.last_error = str(exc)
                 log.warning("Home Assistant poll failed: %s", exc)
+            self._due_at = time.time() + interval
             await self._sleep(interval)
 
     async def _loop_round_robin(self) -> None:
@@ -284,6 +291,7 @@ class HassSource:
             if count == 0:
                 # Nobody configured yet. Idle at the cycle length rather than
                 # spinning; a config reload can add people underneath us.
+                self._due_at = time.time() + self.schedule.cycle_s()
                 await self._sleep(self.schedule.cycle_s())
                 continue
 
@@ -301,7 +309,10 @@ class HassSource:
                 self.last_error = str(exc)
                 log.warning("Home Assistant poll of %s failed: %s", entity, exc)
 
-            await self._sleep(self.schedule.step_s(count))
+            step = self.schedule.step_s(count)
+            self._next_index = index % count
+            self._due_at = time.time() + step
+            await self._sleep(step)
 
     async def poll_once(self) -> int:
         """Poll every configured entity once, on one connection.
@@ -509,6 +520,36 @@ class HassSource:
         else:
             log.info("Home Assistant refresh: %d positions read back", positions)
         return dict(self.last_refresh)
+
+    def next_poll_in(self, entity: str, now: float | None = None) -> float | None:
+        """Seconds until this entity is polled again, or ``None`` if unknown.
+
+        With the round robin running, every person has a different answer:
+        whoever is up next is one gap away, and whoever was just polled waits
+        a whole cycle.  That is the number worth showing on the dashboard,
+        because "this hand refreshes in 4 minutes" and "in 26 minutes" are
+        genuinely different things to know when you are watching one move.
+
+        Returns ``None`` before the loop has run once, when the source is
+        off, or for somebody who is not in the rotation at all -- the caller
+        shows those as having no scheduled update rather than as zero, which
+        would read as "any moment now".
+        """
+        if self._due_at is None or not self.enabled:
+            return None
+        now = now if now is not None else time.time()
+        remaining = max(0.0, self._due_at - now)
+        if self.schedule is None:
+            # Everybody is polled together, so one answer serves them all.
+            return remaining
+        entities = self.entities
+        if entity not in entities:
+            return None
+        count = len(entities)
+        if count == 0:  # pragma: no cover - entity cannot be in an empty list
+            return None
+        slots = (entities.index(entity) - self._next_index) % count
+        return remaining + slots * self.schedule.step_s(count)
 
     def _reject(self, entity: str, reason: str) -> None:
         if self.on_reject is not None:

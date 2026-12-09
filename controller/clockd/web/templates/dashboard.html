@@ -22,7 +22,7 @@ A dashed hand has not been zeroed by anyone, so its angle is a guess.</p>
         <thead>
           <tr>
             <th>Hand</th><th>Distance</th><th>Target</th><th>Actual</th>
-            <th>Last seen</th><th>Source</th><th>Accuracy</th><th>Status</th>
+            <th>Last seen</th><th>Next update</th><th>Accuracy</th><th>Status</th>
           </tr>
         </thead>
         <tbody id="people-rows"></tbody>
@@ -70,7 +70,7 @@ ui.onState((state) => {
       ui.formatDeg(person.target_deg),
       ui.formatDeg(person.actual_deg),
       ui.formatAge(person.age_s),
-      person.source || "—",
+      ui.formatNextUpdate(person),
       person.accuracy_m === null || person.accuracy_m === undefined
         ? "—" : Math.round(person.accuracy_m) + " m",
     ];

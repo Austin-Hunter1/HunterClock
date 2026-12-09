@@ -218,3 +218,98 @@ def test_the_docs_do_not_claim_this_helps_with_apple_rate_limits():
     text = (module.__doc__ or "").lower()
     assert "does **not**" in text or "does not" in text
     assert "apple" in text
+
+
+# -- "next update in", per person --------------------------------------------
+
+
+class TestNextPollIn:
+    """What the dashboard counts down to.
+
+    With a round robin every person has a different answer: whoever is up
+    next is one gap away, whoever was just polled waits a whole cycle. That
+    difference is the reason this column is worth having at all -- a single
+    shared "every 30 minutes" would be true and useless.
+    """
+
+    def _source(self, people=6, schedule=True):
+        """A source whose schedule is pinned to the middle of the afternoon.
+
+        Without pinning it, these assertions would pass or fail depending on
+        what time the suite happens to run: the gap is 300 s by day and 600 s
+        at night, and the first version of this test quietly assumed day.
+        """
+        from clockd.config import example_config_path, load_config
+        from clockd.sources.hass import HassSource
+
+        noon_chicago = dt.datetime(2026, 12, 9, 18, 0, tzinfo=dt.UTC)
+        cfg = load_config(example_config_path())
+        cfg.sources.hass.enabled = True
+        cfg.sources.hass.schedule.enabled = schedule
+        cfg.people = cfg.people[:people]
+        return HassSource(cfg, lambda slug, fix: None, clock=lambda: noon_chicago)
+
+    def test_before_the_loop_has_run_there_is_no_answer(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        assert src.next_poll_in("person.becky", now=1000.0) is None
+
+    def test_whoever_is_next_is_one_gap_away(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        src._due_at = 1300.0
+        src._next_index = 0
+        first = src.entities[0]
+        assert src.next_poll_in(first, now=1000.0) == pytest.approx(300.0)
+
+    def test_whoever_was_just_polled_waits_a_whole_cycle(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        src._due_at = 1300.0
+        src._next_index = 0
+        # The person *before* the next one was polled a moment ago, so they
+        # are five slots plus the remaining gap away: a full cycle.
+        last = src.entities[-1]
+        assert src.next_poll_in(last, now=1000.0) == pytest.approx(300.0 + 5 * 300.0)
+
+    def test_the_answers_span_exactly_one_cycle(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        src._due_at = 1300.0
+        src._next_index = 0
+        waits = sorted(src.next_poll_in(e, now=1000.0) for e in src.entities)
+        assert waits[0] == pytest.approx(300.0)
+        assert waits[-1] == pytest.approx(1800.0)
+        # Evenly spaced, one person per gap.
+        # Deliberately offset by one, so not strict=True.
+        gaps = [b - a for a, b in zip(waits, waits[1:])]  # noqa: B905
+        assert all(g == pytest.approx(300.0) for g in gaps)
+
+    def test_it_never_goes_negative_when_a_poll_is_overdue(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        src._due_at = 900.0
+        src._next_index = 0
+        # A blocked poll must read as "any moment", never as a negative
+        # countdown ticking backwards on the dashboard.
+        assert src.next_poll_in(src.entities[0], now=1000.0) == 0.0
+
+    def test_with_the_schedule_off_everybody_shares_one_answer(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source(schedule=False)
+        src._due_at = 1120.0
+        waits = [src.next_poll_in(e, now=1000.0) for e in src.entities]
+        assert waits == [pytest.approx(120.0)] * len(src.entities)
+
+    def test_somebody_not_in_the_rotation_has_no_answer(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        src._due_at = 1300.0
+        assert src.next_poll_in("person.nobody", now=1000.0) is None
+
+    def test_a_disabled_source_has_no_answer(self, monkeypatch):
+        monkeypatch.setenv("HASS_TOKEN", "t")
+        src = self._source()
+        src._due_at = 1300.0
+        src.config.sources.hass.enabled = False
+        assert src.next_poll_in(src.entities[0], now=1000.0) is None

@@ -49,6 +49,20 @@ function formatAge(seconds) {
   return (seconds / 86400).toFixed(1) + "d ago";
 }
 
+function formatNextUpdate(person) {
+  // Not every hand is on a clock. A manual override is in force until
+  // somebody clears it, and a phone pushing over MQTT reports when it feels
+  // like it -- neither is a countdown, and showing one would be a lie.
+  if (person.source === "manual") return "override";
+  const seconds = person.next_update_s;
+  if (seconds === null || seconds === undefined) {
+    return person.source ? "on change" : "\u2014";
+  }
+  if (seconds < 60) return "in " + Math.round(seconds) + "s";
+  if (seconds < 3600) return "in " + Math.round(seconds / 60) + "m";
+  return "in " + (seconds / 3600).toFixed(1) + "h";
+}
+
 function formatUptime(seconds) {
   if (seconds === null || seconds === undefined) return "—";
   if (seconds < 3600) return Math.round(seconds / 60) + " min";
@@ -413,7 +427,7 @@ document.addEventListener("DOMContentLoaded", () => {
 window.clockui = {
   api, toast, onState, pushState, confirmAction,
   buildDial, drawHands, renderLegend, statusBadge,
-  formatKm, formatDeg, formatAge, formatUptime, formatTime,
+  formatKm, formatDeg, formatAge, formatUptime, formatTime, formatNextUpdate,
   distanceToAngle, angleToDistance, wrap360, wrap180,
   get latest() { return latest; },
 };
