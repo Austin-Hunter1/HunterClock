@@ -13,6 +13,8 @@ person with no position yet is listed but not drawn.</p>
       <button class="small" type="button" id="globe-home">Centre on home</button>
       <button class="small ghost" type="button" id="globe-reset">Reset zoom</button>
       <label class="small muted globe-spin"><input type="checkbox" id="globe-arcs" checked> Arcs from home</label>
+      <label class="small muted globe-spin"><input type="checkbox" id="globe-rivers" checked> Rivers</label>
+      <label class="small muted globe-spin"><input type="checkbox" id="globe-relief" checked> Relief</label>
     </div>
     <p class="small muted" id="globe-note" style="margin:8px 0 0"></p>
   </div>
@@ -37,7 +39,19 @@ person with no position yet is listed but not drawn.</p>
 <style>
   .grid.two.globe-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
   @media (max-width: 880px) { .grid.two.globe-layout { grid-template-columns: minmax(0, 1fr); } }
-  .globe { width: 100%; aspect-ratio: 1 / 1; touch-action: none; cursor: grab; }
+  .globe { width: 100%; aspect-ratio: 1 / 1; touch-action: none; cursor: grab; position: relative; }
+  /* The relief is a canvas behind the SVG: an orthographic globe cannot be
+     filled with an image by any SVG means, so the shading is reprojected
+     pixel by pixel instead. The vectors stay vector and draw on top. */
+  .globe canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .globe svg { position: relative; z-index: 1; }
+  /* With the relief on, the canvas paints both the sea and the shaded land,
+     so the vector sea and land keep their outlines and drop their fills. */
+  .globe.relief .ocean, .globe.relief .land { fill: none; }
+  /* Rivers in the "info" teal, which is dark on the light theme's land and
+     light on the dark theme's, so they read either way. Lake centre lines
+     come in the same file and want the same weight. */
+  .globe .rivers { fill: none; stroke: var(--info); stroke-width: .9; opacity: .8; }
   .globe:active { cursor: grabbing; }
   .globe svg { width: 100%; height: 100%; display: block; }
   .globe .ocean { fill: var(--dial); stroke: var(--edge); stroke-width: 1.2; }
@@ -48,7 +62,7 @@ person with no position yet is listed but not drawn.</p>
   .globe .borders { fill: none; stroke: var(--edge); stroke-width: .4; opacity: .55; }
   /* Fainter and thinner again than a national border, so a state never
      reads as a country. */
-  .globe .states { fill: none; stroke: var(--edge); stroke-width: .35; opacity: .5; }
+  .globe .states { fill: none; stroke: var(--edge); stroke-width: .5; opacity: .7; }
   .globe .arc { fill: none; stroke-width: 1.6; stroke-dasharray: 4 3; opacity: .75; }
   .globe .home-mark { fill: var(--brass); stroke: var(--ink); stroke-width: 1.2; }
   .globe .pin { stroke: var(--surface); stroke-width: 2; }
@@ -87,18 +101,24 @@ let latest = null;
 let land = null;
 let borders = null;
 let states = null;
+let rivers = null;        // cumulative by scalerank: rivers[r] holds ranks 1..r
 let flight = null;
 
 const d3 = window.d3;
 const projection = d3 ? d3.geoOrthographic().translate([SIZE / 2, SIZE / 2]).clipAngle(90).precision(0.4) : null;
 const path = d3 ? d3.geoPath(projection) : null;
 
-let svg, gOcean, gGrat, gLand, gStates, gBorders, gArcs, gHome, gPins;
+// Appended before the SVG so it paints behind it.
+const canvas = d3 ? holder.appendChild(document.createElement("canvas")) : null;
+const cctx = canvas ? canvas.getContext("2d") : null;
+
+let svg, gOcean, gGrat, gLand, gRivers, gStates, gBorders, gArcs, gHome, gPins;
 if (d3) {
   svg = d3.select(holder).append("svg").attr("viewBox", `0 0 ${SIZE} ${SIZE}`);
   gOcean = svg.append("path").attr("class", "ocean");
   gGrat = svg.append("path").attr("class", "graticule").datum(d3.geoGraticule10());
   gLand = svg.append("path").attr("class", "land");
+  gRivers = svg.append("path").attr("class", "rivers");
   gStates = svg.append("path").attr("class", "states");
   gBorders = svg.append("path").attr("class", "borders");
   gArcs = svg.append("g");
@@ -131,6 +151,25 @@ if (d3) {
       render();
     })
     .catch(() => { /* the map is still useful without them */ });
+
+  // Natural Earth rivers and lake centre lines, 1:50m, trimmed to the two
+  // fields the globe uses: "r" is Natural Earth's scalerank, 1 for the
+  // Mississippi and 6 for a creek. Everything is bucketed once on load, so a
+  // zoom change picks an array rather than filtering 461 features per frame.
+  d3.json("/static/vendor/rivers-50m.json")
+    .then((geo) => {
+      rivers = [];
+      for (let r = 1; r <= 6; r += 1) {
+        rivers[r] = {
+          type: "FeatureCollection",
+          features: geo.features.filter((f) => (f.properties.r || 6) <= r),
+        };
+      }
+      render();
+    })
+    .catch(() => { /* ditto */ });
+
+  loadRelief();
 
   // Drag spins the globe; the amount scales with zoom so the point under the
   // finger roughly stays under the finger.
@@ -180,6 +219,183 @@ function flyTo(lon, lat, toZoom) {
   requestAnimationFrame(step);
 }
 
+// ---------------------------------------------------------------- relief
+// Natural Earth's SR_50M shaded relief, downsampled from 10800x5400 to
+// 4096x2048 greyscale JPEG (459 KB, about 11 pixels per degree). It is an
+// equirectangular image and the globe is orthographic, so every frame is an
+// inverse projection: for each pixel of the disc, work out which latitude and
+// longitude it shows, then read that spot out of the image.
+const RELIEF_DRAFT = 220;   // while dragging or zooming
+
+// Once it settles, draw at the screen's real pixels rather than the 600-unit
+// viewBox: on a 2x display the card is about 1400 device pixels across, and a
+// 600-pixel canvas stretched over that is visibly soft. Capped so the pass
+// stays well under a tenth of a second.
+function reliefFull() {
+  const want = Math.round((holder.clientWidth || SIZE) * (window.devicePixelRatio || 1));
+  return Math.max(SIZE, Math.min(1000, want));
+}
+let reliefGrey = null;      // one byte per source pixel
+let reliefW = 0, reliefH = 0;
+let reliefTimer = null;
+let reliefKey = null;     // the view the canvas currently holds
+
+// Everything the relief depends on, and nothing else. The people on the globe
+// move every poll and the relief does not care, so without this the canvas
+// would drop back to the coarse draft once a second and shimmer.
+function reliefKeyFor(res) {
+  const tint = getComputedStyle(holder).getPropertyValue("--line").trim();
+  return `${rotation[0].toFixed(3)}|${rotation[1].toFixed(3)}|${zoom.toFixed(4)}|${res}|${tint}`;
+}
+
+function reliefWanted() {
+  const box = document.getElementById("globe-relief");
+  return !!(box && box.checked && reliefGrey && land);
+}
+
+function loadRelief() {
+  const img = new Image();
+  img.onload = () => {
+    const off = document.createElement("canvas");
+    off.width = img.naturalWidth;
+    off.height = img.naturalHeight;
+    const octx = off.getContext("2d");
+    octx.drawImage(img, 0, 0);
+    let rgba;
+    try {
+      rgba = octx.getImageData(0, 0, off.width, off.height).data;
+    } catch {
+      return;   // a browser that will not read back the pixels: no relief
+    }
+    // Keep one channel instead of four: 4.7 MB rather than 19 MB resident,
+    // and the source is greyscale so the other three are the same byte.
+    reliefGrey = new Uint8Array(off.width * off.height);
+    for (let i = 0; i < reliefGrey.length; i += 1) reliefGrey[i] = rgba[i * 4];
+    reliefW = off.width;
+    reliefH = off.height;
+    scheduleRelief();
+  };
+  img.onerror = () => { /* the flat fills are the fallback */ };
+  img.src = "/static/vendor/relief-4096.jpg";
+}
+
+// Light theme land is a pale tan, dark theme land a near-black brown. Rather
+// than ship two images, the grey is used as a multiplier on whichever one the
+// page is showing, so the relief belongs to the theme.
+function landTint() {
+  const raw = getComputedStyle(holder).getPropertyValue("--line").trim();
+  const m = /^#([0-9a-f]{6})$/i.exec(raw);
+  if (!m) return [140, 125, 100];
+  const v = parseInt(m[1], 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+function drawRelief(res) {
+  if (!reliefWanted()) {
+    holder.classList.remove("relief");
+    if (canvas) canvas.style.display = "none";
+    reliefKey = null;
+    return;
+  }
+  holder.classList.add("relief");
+  canvas.style.display = "";
+  if (canvas.width !== res) { canvas.width = res; canvas.height = res; }
+
+  const k = BASE * zoom * res / SIZE;
+  const c = res / 2;
+  const lam0 = -rotation[0] * Math.PI / 180;
+  const phi0 = -rotation[1] * Math.PI / 180;
+  const sinP = Math.sin(phi0), cosP = Math.cos(phi0);
+  const [br, bg, bb] = landTint();
+
+  const frame = cctx.createImageData(res, res);
+  const out = frame.data;
+  // Only the disc needs visiting. Zoomed in it is bigger than the canvas,
+  // so clamp the band to the canvas itself.
+  const lo = Math.max(0, Math.floor(c - k)), hi = Math.min(res, Math.ceil(c + k));
+  for (let py = lo; py < hi; py += 1) {
+    const y = -(py + 0.5 - c) / k;
+    const yy = y * y;
+    if (yy > 1) continue;
+    const half = Math.sqrt(1 - yy) * k;
+    const x0 = Math.max(lo, Math.floor(c - half)), x1 = Math.min(hi, Math.ceil(c + half));
+    for (let px = x0; px < x1; px += 1) {
+      const x = (px + 0.5 - c) / k;
+      const rho2 = x * x + yy;
+      if (rho2 > 1) continue;
+      // Inverse orthographic, Snyder 20-14/20-15 with sin(c) = rho folded in.
+      const cosc = Math.sqrt(1 - rho2);
+      const phi = Math.asin(cosc * sinP + y * cosP);
+      const lam = lam0 + Math.atan2(x, cosc * cosP - y * sinP);
+      let u = (lam / (2 * Math.PI) + 0.5) % 1;
+      if (u < 0) u += 1;
+      // Bilinear, not nearest. Zoomed in, one source pixel covers five on
+      // screen, and picking the nearest turns the JPEG's own blocking into a
+      // field of grain that reads as noise rather than terrain.
+      const fx = u * reliefW - 0.5, fy = (0.5 - phi / Math.PI) * reliefH - 0.5;
+      const ix = Math.floor(fx), iy = Math.floor(fy);
+      const tx = fx - ix, ty = fy - iy;
+      const x0 = ((ix % reliefW) + reliefW) % reliefW;
+      const x1b = ((ix + 1) % reliefW + reliefW) % reliefW;
+      const y0 = iy < 0 ? 0 : iy > reliefH - 1 ? reliefH - 1 : iy;
+      const y1b = iy + 1 < 0 ? 0 : iy + 1 > reliefH - 1 ? reliefH - 1 : iy + 1;
+      const r0 = y0 * reliefW, r1 = y1b * reliefW;
+      const g = (reliefGrey[r0 + x0] + (reliefGrey[r0 + x1b] - reliefGrey[r0 + x0]) * tx)
+        + ((reliefGrey[r1 + x0] + (reliefGrey[r1 + x1b] - reliefGrey[r1 + x0]) * tx)
+           - (reliefGrey[r0 + x0] + (reliefGrey[r0 + x1b] - reliefGrey[r0 + x0]) * tx)) * ty;
+      // 0.45 at the deepest shadow to 1.3 on a lit slope: enough to see the
+      // Rockies without washing the land colour out.
+      const f = 0.45 + (g / 255) * 0.85;
+      const o = (py * res + px) * 4;
+      out[o] = Math.min(255, br * f);
+      out[o + 1] = Math.min(255, bg * f);
+      out[o + 2] = Math.min(255, bb * f);
+      out[o + 3] = 255;
+    }
+  }
+
+  const shore = gLand.attr("d"), rim = gOcean.attr("d");
+  if (!shore || !rim) return;   // an empty path would wipe the frame below
+
+  cctx.clearRect(0, 0, res, res);
+  cctx.putImageData(frame, 0, 0);   // ignores compositing, so it goes first
+  // Keep the relief only where there is land, then slide the sea in behind
+  // it. Clipping to the real coastline is why the shading stops at the shore
+  // instead of bleeding into the ocean, which the source image also covers
+  // (its sea is a flat 206, a value plenty of dry land shares, so there is no
+  // reading land off the image itself).
+  //
+  // The two outlines are the ones the SVG has just drawn, reused as a Path2D
+  // and scaled from the 600-unit viewBox to the canvas. Asking d3 to project
+  // the 50m coastline a second time, into a canvas context, measured 115 ms a
+  // frame on a Pi-class machine -- more than the whole pixel pass -- and this
+  // is the same geometry for nothing.
+  const s = res / SIZE;
+  cctx.save();
+  cctx.scale(s, s);
+  cctx.globalCompositeOperation = "destination-in";
+  cctx.fill(new Path2D(shore));
+  cctx.globalCompositeOperation = "destination-over";
+  cctx.fillStyle = getComputedStyle(holder).getPropertyValue("--dial").trim() || "#fff";
+  cctx.fill(new Path2D(rim));
+  cctx.restore();
+  cctx.globalCompositeOperation = "source-over";
+  reliefKey = reliefKeyFor(res);
+}
+
+// A full 600x600 pass is 360,000 inverse projections, which is too much for
+// every frame of a drag. Draw a coarse one now and the sharp one 140 ms after
+// the last movement; the canvas is a background texture, so the soft version
+// in hand is not noticeable while the globe is moving.
+function scheduleRelief() {
+  if (!reliefWanted()) { drawRelief(RELIEF_DRAFT); return; }
+  const full = reliefFull();
+  if (reliefKey === reliefKeyFor(full)) return;   // already sharp for this view
+  drawRelief(RELIEF_DRAFT);
+  if (reliefTimer) clearTimeout(reliefTimer);
+  reliefTimer = setTimeout(() => { reliefTimer = null; drawRelief(full); }, 140);
+}
+
 function visible(lon, lat) {
   // A point is on the near side when it is within 90 degrees of the centre.
   return d3.geoDistance([lon, lat], [-rotation[0], -rotation[1]]) < Math.PI / 2;
@@ -196,6 +412,13 @@ function render() {
   // lines inside it are noise, not information.
   gStates.attr("d", states && zoom >= 1.6 ? path(states) : null);
   gBorders.attr("d", borders ? path(borders) : null);
+  // Bigger rivers first, smaller ones as you come in: rank 2 is the Missouri,
+  // rank 6 is a named creek, and all 461 at once on a whole-earth view is a
+  // grey haze rather than a map.
+  const wantRivers = document.getElementById("globe-rivers").checked;
+  const rank = zoom < 1.3 ? 2 : zoom < 2 ? 3 : zoom < 3 ? 4 : zoom < 5 ? 5 : 6;
+  gRivers.attr("d", rivers && wantRivers ? path(rivers[rank]) : null);
+  scheduleRelief();
   if (!latest) return;
 
   const home = [latest.home.lon, latest.home.lat];
@@ -300,6 +523,8 @@ document.getElementById("globe-reset").addEventListener("click", () => {
   if (latest) flyTo(latest.home.lon, latest.home.lat, 1);
 });
 document.getElementById("globe-arcs").addEventListener("change", render);
+document.getElementById("globe-rivers").addEventListener("change", render);
+document.getElementById("globe-relief").addEventListener("change", render);
 
 const checkButton = document.getElementById("globe-check");
 const checkNote = document.getElementById("globe-check-note");

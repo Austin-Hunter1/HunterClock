@@ -351,8 +351,7 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
   radius however it is arranged. 5 mm is the most the level ordering allows
   before Micah's neck drops under 22 mm, and `build_hand` now refuses rather
   than trusting that arithmetic.
-<<<<<<< HEAD
-* **Push 17** — the motor side: a bench bring-up tool, and five failure modes
+* **Push 17 (Pico)** — the motor side: a bench bring-up tool, and five failure modes
   that were silent. Branch `claude/pico-motors`.
 
   `tools/bench.py` is what to hold when a motor first turns. It speaks the
@@ -428,7 +427,7 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
   no encoder, no home sensor, and the A4988 has no fault output in this design.
   The full-revolution stage of `bench.py check` and the `verified` flag are the
   whole defence.
-* **Push 18** — the planner re-checked against the motors that were actually
+* **Push 18 (Pico)** — the planner re-checked against the motors that were actually
   bought, as `tools/motion_check.py` so the numbers can be re-derived rather
   than taken on trust. Every figure is marked *datasheet*, *computed*, *bound*
   or *measured*; rotor inertia is published for neither motor, so it is bounded
@@ -477,8 +476,7 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
   or a tight bearing. `tools/bench.py check` and `late` are how the owner
   checks the three things this cannot: whether anything binds, whether the loop
   keeps up, and where the resonance actually is.
-=======
-* **Push 17** — the fallback hotspot. Tested against a fake NetworkManager
+* **Push 17 (Pi)** — the fallback hotspot. Tested against a fake NetworkManager
   that parses real `nmcli` argv and refuses what the real one refuses, which
   immediately caught that the error translation missed nmcli's actual wording
   for a missing network (`No suitable network with SSID 'x' found`), so the
@@ -493,7 +491,7 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
   `[Service]` in `clockd.service`, where systemd ignores it — the "do not give
   up" comment above it had never been true.
 
-* **Push 18** — Find My pointed at `person.` entities rather than
+* **Push 18 (Pi)** — Find My pointed at `person.` entities rather than
   `device_tracker.`, so a hand keeps moving when iCloud stops answering. Not a
   free win, and the tests say so: a person entity carries no `battery_level`,
   because it has no single device to have the battery of. `hass_check.py` now
@@ -504,11 +502,11 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
   third-party README claiming the official integration went cache-only, which
   the official docs contradict.
 
-* **Push 19** — `install.sh --no-hotspot`, because installing a thing that
+* **Push 19 (Pi)** — `install.sh --no-hotspot`, because installing a thing that
   deliberately takes the Pi off the WiFi, for the first time, on a Pi you are
   reaching over that WiFi, is a way to lose the Pi.
 
-* **Push 20** — the broker. Twenty-one tests start a **real** mosquitto 2.0.18
+* **Push 20 (Pi)** — the broker. Twenty-one tests start a **real** mosquitto 2.0.18
   with the committed config and ACL and check what actually arrives, which
   caught a wrong assumption: a subscription to `clock/#` is *accepted* and
   then filtered per topic on delivery, so "the subscribe is refused" was never
@@ -516,4 +514,55 @@ answer. Now `person.<name>`, which falls back when Find My goes quiet.
   everything and still see nothing it should not. The setup script proves the
   same thing on the Pi before it finishes, because a broker that starts is not
   a broker that works.
->>>>>>> 765e5bdd4b45d88f0a25e00e63c04d17d5882040
+
+* **Push 21 (Pi)** — two things the Pi itself found, neither of which any test
+  on this machine could have. A clock with no Pico wrote the same warning line
+  43,000 times a day straight into the journal, which on an SD card is a way
+  to wear one out; `picolink` now summarises a run of identical connect
+  failures every five minutes instead. And the round-robin poll schedule is
+  the first thing in this project confirmed on real hardware rather than
+  reasoned about: the event log shows the six people five minutes apart, and
+  `last_seen` shows the 30-minute cycle, exactly as `PollSchedule` says it
+  should.
+
+* **Push 22 (Pi)** — place names on the display nodes, so a screen says
+  "Minnetonka" instead of "2 km". The useful part was deciding what a place
+  name is *not*: Home Assistant answers with zone names, which are often
+  `not_home`, `unknown` or a 40-character street address, and a 16-character
+  screen at `setTextSize(2)` fits none of them. `clean_place()` rejects those
+  and falls back to the distance, which is always true even when it is dull.
+  No firmware change was needed — the node already renders whatever string it
+  is sent — so this did not cost a reflash of six ESP32s.
+  **Untested on hardware:** no display node has ever been connected.
+
+* **Push 23 (Pi)** — Home Assistant pinned to 2026.12.1. 2026.11.x could not
+  complete an iCloud sign-in, which is what was actually stopping the Pi
+  reading positions; the fix was a version, not a line of our code. Worth
+  recording because the obvious diagnosis — our token, our query, our network
+  — was wrong three times running.
+
+* **Push 24 (Pi)** — the globe earns its page. The table's "Source" column was
+  the same word six times over, so it is now "Next update", counting down to
+  when each hand is next due, which is the one thing nobody could work out by
+  looking. The map went to Natural Earth 50m with country borders, US state
+  lines past zoom 1.6, rivers that reveal themselves by scalerank as you come
+  in, and shaded relief.
+
+  The relief is a canvas behind the SVG, reprojected pixel by pixel, because
+  an orthographic globe cannot be filled with an image by any SVG means. Two
+  measurements changed the implementation. Sampling the nearest source pixel
+  turned the JPEG's own blocking into a field of grain that read as noise
+  rather than terrain, so it is bilinear. And clipping the shading to land by
+  asking d3 to project the 50m coastline a second time, into a canvas context,
+  cost **115 ms a frame** — more than the entire pixel pass, and three times
+  what the same geometry costs as SVG. Reusing the path string the SVG had
+  just produced took a drag frame from 125 ms to 63 ms. The remaining 50 ms is
+  the vector layers, and predates this work.
+
+  One bug worth the name: the page re-renders on every state poll, and the
+  relief does not depend on where anybody is, so the canvas dropped back to
+  its coarse draft once a second and shimmered. It now redraws only when the
+  view or the theme actually changes.
+
+  All six vendored map files are served by the clock itself. A clock on a
+  house network with no route out still draws its own map.
