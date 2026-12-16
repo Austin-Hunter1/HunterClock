@@ -111,7 +111,7 @@ Once on an SSD, the history database can come out of RAM (delete the
 
 ```bash
 ./deploy/homeassistant/backup.sh
-./deploy/homeassistant/setup.sh --version 2026.12.1
+./deploy/homeassistant/setup.sh --version 2026.12.2
 ```
 
 Read HA's release notes for breaking changes to the **iCloud** and **person**

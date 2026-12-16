@@ -402,8 +402,10 @@ were fresh within half an hour.
 sudo ./deploy/homeassistant/setup.sh --version 2026.12.1
 ```
 
-`deploy/homeassistant/setup.sh` is pinned to 2026.12.1 for this reason. Do
-not pin it back below that without checking the issue again.
+`deploy/homeassistant/setup.sh` was pinned to 2026.12.1 for this reason, and
+is now pinned to **2026.12.2**, which also replaces orjson (critical security
+vulnerabilities, flagged by an HA repair alert). Do not pin it back below
+2026.12.2 except as a short-term rollback.
 
 Things that did **not** work, reported by others on the issue: deleting the
 iCloud data under `.storage`, and entering a code from a different device.

@@ -6,7 +6,7 @@
 #   ./deploy/homeassistant/setup.sh --restore FILE.tgz    rebuild from a backup.sh archive
 #   ./deploy/homeassistant/setup.sh --from-container NAME copy /config out of a running
 #                                                         container (even one on tmpfs)
-#   options: --version 2026.12.1   --size 1G
+#   options: --version 2026.12.2   --size 1G
 #
 # What it sets up, and why (deploy/homeassistant/README.md has the long version):
 #
@@ -50,7 +50,10 @@ SIZE=1G
 # setup", core#194535 -- and re-authentication worked again on this clock
 # immediately after upgrading to it. Do not pin back below 2026.12.1 without
 # checking whether that is still true.
-VERSION=2026.12.1
+# 2026.12.2 replaces orjson, which had critical security vulnerabilities
+# (HA repair alert, December 2026). Stay on 2026.12.2 or later; 2026.12.1 is
+# only a short-term rollback if 2026.12.2 breaks iCloud.
+VERSION=2026.12.2
 RESTORE=""
 FROM=""
 DROPIN=/etc/systemd/system/docker.service.d/ha-config-mount.conf
@@ -227,8 +230,9 @@ if [ "${CURRENT}" = "${IMAGE}" ] && [ -n "${HAS_RAMDISK}" ] \
     sudo_if_needed docker restart "${NAME}" >/dev/null; ok "restarted ${NAME} for the config change"
   fi
 else
+  # Pull first: if the download fails, the old container is still running.
+  sudo_if_needed docker pull -q "${IMAGE}" >/dev/null || die "could not pull ${IMAGE}; ${NAME} left as it was"
   [ -n "${CURRENT}" ] && { sudo_if_needed docker rm -f "${NAME}" >/dev/null; ok "replaced ${NAME} (was ${CURRENT})"; }
-  sudo_if_needed docker pull -q "${IMAGE}" >/dev/null
   sudo_if_needed docker run -d --name "${NAME}" --restart unless-stopped --network host \
     -v "${MNT}":/config -e TZ="$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)" \
     --tmpfs "${RAMDISK}:rw,size=${RAMDISK_SIZE},mode=0755" \
