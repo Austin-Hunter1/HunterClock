@@ -116,3 +116,7 @@ Once on an SSD, the history database can come out of RAM (delete the
 
 Read HA's release notes for breaking changes to the **iCloud** and **person**
 integrations first. If it goes wrong, re-run with the old `--version`.
+
+Afterwards, run `python tools/hass_check.py --url http://localhost:8123`. If
+every person shows `unknown` even though iCloud is loaded, follow
+`docs/RUNBOOK.md`, "After an upgrade: iCloud is loaded, but nobody is located".

@@ -418,6 +418,76 @@ It needs somebody with the Apple password to notice and act, which on a clock
 in another state means it can be down for weeks. If a hand matters, put
 OwnTracks on that phone as well.
 
+#### After an upgrade: iCloud is loaded, but nobody is located
+
+Seen on 16 December 2026, straight after upgrading Home Assistant to 2026.12.2.
+Nothing looks broken: there is no sign-in prompt, and iCloud shows as
+**loaded**. But no hand moves, and `tools/hass_check.py` reports every person
+as `state=unknown, no coordinates`, with at most one `device_tracker`.
+
+Two things had gone wrong at once:
+
+1. **iCloud had no device trackers.** The entity registry held one iCloud
+   device, not the family's phones.
+2. **The people had no trackers linked.** A person in Home Assistant only has
+   a location if at least one tracker is linked to it under **Track
+   device**, so all six showed `unknown`.
+
+What fixed it, in order:
+
+```bash
+cd ~/HunterClock
+export HASS_TOKEN="$(grep ^HASS_TOKEN= .env | cut -d= -f2-)"
+
+# 1. Is iCloud loaded, and what is its entry id?
+curl -s -H "Authorization: Bearer $HASS_TOKEN" http://localhost:8123/api/config/config_entries/entry \
+  | python3 -c "import json,sys; [print(e['entry_id'], e['state'], e.get('reason') or '') for e in json.load(sys.stdin) if e['domain']=='icloud']"
+
+# 2. Reload it, so it fetches the device list from Apple again (safe on the live clock)
+curl -s -X POST -H "Authorization: Bearer $HASS_TOKEN" \
+  http://localhost:8123/api/config/config_entries/entry/<entry_id>/reload; echo
+
+# 3. Which tracker is each person linked to? An empty [] means no location.
+sudo python3 -c "
+import json; d=json.load(open('/srv/homeassistant/.storage/person'))['data']
+for p in d['items']: print(p['name'], p.get('device_trackers'))"
+```
+
+If step 1 says `setup_error`, `setup_retry` or names a reason, iCloud needs
+signing in again instead; see the section above.
+
+After the reload, give it a minute, then relink each person in the HA UI. Go
+to **Settings → People**, open the person, add the tracker under **Track
+device**, and click **Update**:
+
+| Person | Track device |
+|---|---|
+| Becky | `device_tracker.becky_hunter` |
+| Caleb | `device_tracker.calebs_iphone` |
+| Elijah | `device_tracker.elijahs_iphone` |
+| Evan | `device_tracker.evans_iphone_16` |
+| Micah | `device_tracker.micahs_iphone_13` |
+| Austin | `device_tracker.asahels_lectrogin` (no iPhone of Austin's is in this iCloud account) |
+
+**Link only the phones.** A MacBook, iPad or pair of AirPods left at home
+pulls that person's location home whenever it reports in. A watch reports
+the same position as its phone, so it adds nothing. Do not follow the
+suggestion at the end of `hass_check.py` to put `device_tracker.*` entries in
+`config/clock.yaml`. It prints that whenever a person has no location yet,
+and linking trackers to the people is the better fix.
+
+Then check, and save the links. The UI changes are not in any backup until
+you take a new one:
+
+```bash
+.venv/bin/python tools/hass_check.py --url http://localhost:8123   # six people, all OK
+./deploy/homeassistant/backup.sh
+```
+
+The hands pick up the new locations on the next poll, with no controller
+restart. **Run this check after every Home Assistant upgrade**, not only when
+a hand looks wrong.
+
 #### What about iCloud3, hass-FindMy and the rest?
 
 There are third-party Home Assistant integrations that go at Apple harder than
