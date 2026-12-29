@@ -883,6 +883,12 @@ System page → Update from GitHub → (wait) → Restart controller
 ```
 
 It records the commit it was on first, so **Roll back** has somewhere to go.
+
+If it says `cannot open '.git/FETCH_HEAD': Read-only file system`, the disk is
+fine: the installed service file is an old one that did not let the controller
+write to its own checkout. Pull from a shell once, run `./deploy/install.sh`, and
+restart `clockd`.
+
 Or from a shell:
 
 ```bash

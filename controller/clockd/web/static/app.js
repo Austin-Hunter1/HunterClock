@@ -80,7 +80,7 @@ function formatTime(unix) {
 
 let toastTimer = null;
 
-function toast(message, bad) {
+function toast(message, bad, sticky) {
   let node = document.getElementById("toast");
   if (!node) {
     node = document.createElement("div");
@@ -91,7 +91,7 @@ function toast(message, bad) {
   node.className = bad ? "bad" : "";
   node.hidden = false;
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, bad ? 6000 : 3000);
+  toastTimer = sticky ? null : setTimeout(() => { node.hidden = true; }, bad ? 6000 : 3000);
 }
 
 /* ---- API --------------------------------------------------------------- */
@@ -106,7 +106,8 @@ async function api(path, body, method) {
   try {
     response = await fetch(path, options);
   } catch (error) {
-    toast("Cannot reach the controller. Is it still running?", true);
+    /* During a restart that was asked for, this is expected, not a fault. */
+    if (!restarting) toast("Cannot reach the controller. Is it still running?", true);
     throw error;
   }
   if (response.status === 401) {
@@ -129,6 +130,40 @@ async function api(path, body, method) {
     toast(data.error || "That did not work.", true);
   }
   return data;
+}
+
+/* ---- restarting the controller ----------------------------------------- */
+
+const RESTART_WAIT_MS = 60000;
+let restarting = false;
+
+/* Ask for a restart, wait for the new process, then reload the page, since an
+   update may have changed the page itself. Resolves only if it gave up. */
+async function restartController() {
+  if (restarting) return;
+  const reply = await api("/api/system/restart", {});
+  const asked = Date.now();
+  restarting = true;
+  toast(reply.managed_by_systemd
+    ? "Restarting… this page will reconnect by itself."
+    : "Stopped. Start the controller again and this page will reconnect.", false, true);
+  while (Date.now() - asked < RESTART_WAIT_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      const response = await fetch("/api/state", { signal: AbortSignal.timeout(3000) });
+      /* The old process answers for a moment after being asked. The new one is
+         the one that has been up for less time than we have been waiting. */
+      const back = response.status === 401 ||
+        (response.ok && (await response.json()).uptime_s < (Date.now() - asked) / 1000);
+      if (back) {
+        try { sessionStorage.setItem("restarted", "1"); } catch (error) { /* only a message */ }
+        window.location.reload();
+        return;
+      }
+    } catch (error) { /* still down */ }
+  }
+  restarting = false;
+  toast("The controller has not come back after a minute. Check that the Pi is on.", true, true);
 }
 
 /* ---- live state -------------------------------------------------------- */
@@ -420,6 +455,12 @@ function confirmAction(message, onYes) {
 document.addEventListener("DOMContentLoaded", () => {
   /* The family page borrows the drawing helpers but has its own, narrower feed. */
   if (document.documentElement.dataset.feed === "own") return;
+  try {
+    if (sessionStorage.getItem("restarted")) {
+      sessionStorage.removeItem("restarted");
+      toast("The controller has restarted.");
+    }
+  } catch (error) { /* only a message */ }
   onState(renderBanner);
   connectLive();
   startPolling();
@@ -427,7 +468,7 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 window.clockui = {
-  api, toast, onState, pushState, confirmAction,
+  api, toast, onState, pushState, confirmAction, restartController,
   buildDial, drawHands, renderLegend, statusBadge,
   formatKm, formatDeg, formatAge, formatUptime, formatTime, formatNextUpdate,
   polar, svgEl, handPath,

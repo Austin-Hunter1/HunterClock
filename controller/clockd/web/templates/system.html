@@ -176,8 +176,10 @@ document.getElementById("rollback").onclick = () => ui.confirmAction(
 document.getElementById("restart").onclick = () => ui.confirmAction(
   "Restart the controller? The hands stop where they are and the UI reconnects in a few seconds.",
   async () => {
-    try { await ui.api("/api/system/restart", {}); } catch (error) { /* the server exits */ }
-    ui.toast("Restarting… this page will reconnect by itself.");
+    const button = document.getElementById("restart");
+    button.disabled = true;
+    try { await ui.restartController(); } catch (error) { /* already toasted */ }
+    button.disabled = false;
   });
 
 ui.onState(() => {});

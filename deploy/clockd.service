@@ -46,12 +46,15 @@ StandardError=journal
 SyslogIdentifier=clockd
 
 # Modest hardening. The controller needs the serial port (dialout) and its own
-# working directory; it needs nothing else.
+# checkout; it needs nothing else. The whole checkout, not just var and config,
+# because "Update from GitHub" and "Roll back" on the System page run git in it.
+# The secrets and the installed packages inside it stay read-only.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=read-only
-ReadWritePaths=/home/hunterboys/HunterClock/var /home/hunterboys/HunterClock/config
+ReadWritePaths=/home/hunterboys/HunterClock
+ReadOnlyPaths=-/home/hunterboys/HunterClock/.env -/home/hunterboys/HunterClock/.venv
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
