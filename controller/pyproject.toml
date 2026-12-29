@@ -13,6 +13,8 @@ dependencies = [
     "paho-mqtt>=2.0",
     "pyserial>=3.5",
     "fastapi>=0.110",
+    # Phones only play a video from a server that can send part of a file.
+    "starlette>=0.39",
     "uvicorn>=0.27",
     # uvicorn has no WebSocket support of its own: without this it logs "No
     # supported WebSocket library detected" and /ws never connects.

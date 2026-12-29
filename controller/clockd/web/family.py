@@ -28,11 +28,12 @@ import ipaddress
 import math
 import time
 from collections import deque
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.requests import HTTPConnection
@@ -61,6 +62,10 @@ MAX_NUDGE_DEG = 10.0
 PIN_WINDOW_S = 300.0
 PIN_TRIES_PER_CLIENT = 5
 PIN_TRIES_TOTAL = 20
+
+#: Where the Videos tab's files live, under ``paths.var_dir``: ``<slug>.mp4``
+#: and ``<slug>.jpg``. Home videos, so on the Pi only and never in git.
+VIDEO_DIR = "family-videos"
 
 #: Suffixes that public DNS cannot point at this house.
 LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".ts.net")
@@ -228,6 +233,19 @@ def family_person(state, stale_after_s: float, now: float) -> dict[str, Any]:
     }
 
 
+def video_file(engine: Engine, slug: str, kind: str) -> Path:
+    """Where this person's clip (``mp4``) or still (``jpg``) would be."""
+    return engine.config.var_path(VIDEO_DIR) / f"{slug}.{kind}"
+
+
+def video_version(engine: Engine, slug: str) -> int | None:
+    """Changes when the clip does, so browsers can keep it; ``None`` for no clip."""
+    try:
+        return int(video_file(engine, slug, "mp4").stat().st_mtime)
+    except OSError:
+        return None
+
+
 def family_state(engine: Engine) -> dict[str, Any]:
     """Everything the family page is told. Add to it deliberately."""
     engine.refresh_positions()
@@ -242,7 +260,10 @@ def family_state(engine: Engine) -> dict[str, Any]:
             "lat": round(home.lat, COORD_DP),
             "lon": round(home.lon, COORD_DP),
         },
-        "people": [family_person(p, stale_after, now) for p in engine.people.values()],
+        "people": [
+            {**family_person(p, stale_after, now), "video": video_version(engine, p.slug)}
+            for p in engine.people.values()
+        ],
         "motors_connected": engine.link.connected,
         "locations_quiet": bool(hass is not None and hass.is_quiet()),
         "zeroing": zeroing_mode(engine.config.web.family),
@@ -327,6 +348,23 @@ def create_family_router(
     async def state() -> dict[str, Any]:
         """One snapshot, for the polling fallback."""
         return family_state(engine)
+
+    @router.get("/video/{slug}.{kind}")
+    async def video(slug: str, kind: Literal["mp4", "jpg"]) -> Response:
+        """One person's portrait, as on their little screen."""
+        # Only names from the config reach the disk.
+        if slug not in engine.people or not video_file(engine, slug, kind).is_file():
+            raise HTTPException(404, "There is no video for that person.")
+        return FileResponse(
+            video_file(engine, slug, kind),
+            media_type={"mp4": "video/mp4", "jpg": "image/jpeg"}[kind],
+            # The address has the version in it, so it can be kept.
+            headers={
+                "Cache-Control": "private, max-age=604800",
+                "X-Content-Type-Options": "nosniff",
+                "Cross-Origin-Resource-Policy": "same-origin",
+            },
+        )
 
     @router.get("/api/zero/session")
     async def session(request: Request) -> dict[str, bool]:

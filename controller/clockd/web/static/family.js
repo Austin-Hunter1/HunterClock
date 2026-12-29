@@ -218,9 +218,87 @@ $("fam-globe").addEventListener("keydown", (event) => {
 });
 window.addEventListener("resize", () => { if (globe && !$("panel-globe").hidden) globe.render(); });
 
+/* ---- the portraits ------------------------------------------------------ */
+
+const portraits = new Map();
+let playVideos = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function makePortrait(p) {
+  const li = document.createElement("li");
+  const screen = document.createElement("div");
+  screen.className = "screen";
+  const name = document.createElement("span");
+  name.className = "who";
+  name.textContent = p.name;
+  const where = document.createElement("span");
+  where.className = "where";
+  const when = document.createElement("span");
+  when.className = "when";
+  const flag = document.createElement("span");
+  flag.className = "flag";
+  screen.append(makeTag(p), name);
+  li.append(screen, " ", where, " ", when, " ", flag);
+  $("portraits").append(li);
+  return { li, screen, where, when, flag, video: null, version: null };
+}
+
+function setVideo(item, p) {
+  if (item.version === p.video) return;
+  item.version = p.video;
+  if (item.video) item.video.remove();
+  item.video = null;
+  if (p.video === null) return;
+  const video = document.createElement("video");
+  // Muted and inline, or phones refuse to start it or fill the screen with it.
+  video.muted = video.loop = video.playsInline = video.disablePictureInPicture = true;
+  video.preload = "none";
+  video.setAttribute("aria-label", `Video portrait of ${p.name}`);
+  video.poster = `/family/video/${p.slug}.jpg?v=${p.video}`;
+  video.src = `/family/video/${p.slug}.mp4?v=${p.video}`;
+  item.screen.prepend(video);
+  item.video = video;
+}
+
+function drawPortraits(people) {
+  for (const p of people) {
+    if (!portraits.has(p.slug)) portraits.set(p.slug, makePortrait(p));
+    const item = portraits.get(p.slug);
+    const unknown = p.state === "unknown";
+    setVideo(item, p);
+    item.li.classList.toggle("old", unknown || p.state === "stale");
+    setText(item.where, unknown ? "No location yet" : p.text);
+    setText(item.when, unknown ? "Never seen" : `Seen ${ago(ageNow(p))}`);
+    setText(item.flag, p.pretend ? "Test location, not real" : p.state === "stale" ? "Old location" : "");
+    item.flag.hidden = !item.flag.textContent;
+  }
+  const any = people.some((p) => p.video !== null);
+  $("videos-none").hidden = any;
+  $("videos-play").hidden = !any;
+  runVideos();
+}
+
+/* Play only what can be seen. */
+function runVideos() {
+  const run = playVideos && !$("panel-videos").hidden && !document.hidden;
+  setText($("videos-play"), playVideos ? "Pause videos" : "Play videos");
+  for (const { video } of portraits.values()) {
+    if (!video) continue;
+    if (!run) { video.pause(); continue; }
+    if (!video.paused) continue;
+    video.play().catch((error) => {
+      // An iPhone in Low Power Mode will not start one until a button is pressed.
+      if (error.name !== "NotAllowedError") return;
+      playVideos = false;
+      runVideos();
+    });
+  }
+}
+
+$("videos-play").addEventListener("click", () => { playVideos = !playVideos; runVideos(); });
+
 /* ---- tabs --------------------------------------------------------------- */
 
-const TABS = ["people", "globe", "zero"];
+const TABS = ["people", "globe", "videos", "zero"];
 
 function openTab(name, focus) {
   for (const key of TABS) {
@@ -233,6 +311,8 @@ function openTab(name, focus) {
   }
   if (name === "globe") openGlobe();
   if (name === "zero") checkSession();
+  if (name === "videos" && latest) drawPortraits(latest.people);
+  runVideos();
 }
 
 for (const [i, key] of TABS.entries()) {
@@ -336,7 +416,7 @@ function renderZero() {
     "no-pin": "Setting the hands is switched off until a family PIN has been chosen. Ask whoever looks after the clock.",
   }[latest.zeroing] || (latest.motors_connected ? "" :
     "The clock's motors are not connected right now, so the hands cannot be moved. " +
-    "The People and Globe tabs still work. This page will wake up by itself when the motors are back.");
+    "The other tabs still work. This page will wake up by itself when the motors are back.");
   setText($("zero-off"), gone);
   $("zero-off").hidden = !gone;
   for (const key of ["pin", "pick", "hand", "done"]) $("zero-" + key).hidden = !!gone || key !== step;
@@ -472,6 +552,7 @@ function render() {
   $("hands-note").hidden = !note;
 
   if (globe && !$("panel-globe").hidden) globe.update(globeState(latest));
+  if (!$("panel-videos").hidden) drawPortraits(latest.people);
   if (!$("panel-zero").hidden) renderZero();
 }
 
@@ -522,7 +603,7 @@ setInterval(() => {
   if (latest && performance.now() - latestAt > LOST_AFTER_MS) startPolling();
   renderFeed();
 }, 5000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+document.addEventListener("visibilitychange", () => { runVideos(); if (!document.hidden) poll(); });
 
 buildDial();
 startPolling();

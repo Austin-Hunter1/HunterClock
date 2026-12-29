@@ -58,6 +58,29 @@ body { font-size: 17px; }
 .globe-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .globe-buttons button { flex: 1 1 90px; min-height: 48px; }
 
+.portraits { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 22px 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 700px) { .portraits { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.portraits li { text-align: center; }
+/* The clock's screens: round, sepia, in a gold bezel, with the name in gold. */
+.screen {
+  position: relative; aspect-ratio: 1; max-width: 300px; margin: 0 auto 8px; border-radius: 50%; overflow: hidden;
+  border: 6px solid #C8A464; background: #1A1208; box-shadow: 0 0 0 2px #5C4522, 0 4px 14px rgba(0, 0, 0, .35);
+  display: flex; align-items: center; justify-content: center;
+}
+.screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.screen::after { content: ""; position: absolute; inset: 60% 0 0; background: linear-gradient(transparent, rgba(26, 18, 8, .85) 45%); }
+.screen .who {
+  position: absolute; z-index: 1; left: 12%; right: 12%; bottom: 11%; font-family: var(--display); font-weight: 600;
+  font-size: clamp(19px, 5.4vw, 30px); line-height: 1.1; color: #E6C98F; text-shadow: 0 0 4px #1A1208, 0 1px 2px #1A1208;
+}
+.screen .tag { width: 40%; height: 40%; font-size: 24px; }
+.screen video ~ .tag { display: none; }
+.portraits .where { display: block; font-size: 18px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.portraits .when { display: block; color: var(--muted); font-size: 15px; }
+.portraits .flag { display: block; color: var(--warn); font-size: 15px; font-weight: 600; }
+.portraits li.old .screen { border-style: dashed; }
+#videos-play { width: 100%; max-width: 300px; }
+
 #panel-zero { max-width: 620px; margin: 0 auto; }
 #panel-zero .card { margin-top: 14px; }
 #panel-zero h3 { scroll-margin-top: 14px; font-size: 21px; margin-bottom: 10px; }

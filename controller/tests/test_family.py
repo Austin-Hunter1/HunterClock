@@ -125,7 +125,7 @@ async def test_only_the_listed_fields_are_sent(browser):
     }
     assert set(data["people"][0]) == {
         "name", "slug", "color", "level", "enabled", "state", "text", "place", "age_s",
-        "angle_deg", "lat", "lon", "pretend", "hand_set", "hand_moving",
+        "angle_deg", "lat", "lon", "pretend", "hand_set", "hand_moving", "video",
     }
 
 
@@ -413,3 +413,50 @@ def test_the_pin_is_four_digits(tmp_path, written, pin):
             load_config(path)
     else:
         assert load_config(path).web.family.pin == pin
+
+
+# -- the videos ----------------------------------------------------------------
+
+
+@pytest.fixture
+def clip(stack):
+    """Evan has a video, and something private sits beside the folder."""
+    folder = stack.config.var_path(family_module.VIDEO_DIR)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "evan.mp4").write_bytes(b"0123456789")
+    (folder / "evan.jpg").write_bytes(b"jpeg")
+    (folder / "stranger.mp4").write_bytes(b"private")
+    (folder.parent / "secret.mp4").write_bytes(b"private")
+    return folder
+
+
+async def test_state_says_who_has_a_video(browser, clip):
+    people = (await browser().get(API + "state")).json()["people"]
+    videos = {p["slug"]: p["video"] for p in people}
+    assert isinstance(videos.pop("evan"), int)
+    assert set(videos.values()) == {None}
+
+
+async def test_a_video_can_be_fetched_in_parts(browser, clip):
+    http = browser()
+    whole = await http.get("/family/video/evan.mp4?v=1")
+    assert (whole.status_code, whole.content) == (200, b"0123456789")
+    assert whole.headers["content-type"] == "video/mp4"
+    assert whole.headers["cache-control"].startswith("private")
+    part = await http.get("/family/video/evan.mp4", headers={"Range": "bytes=2-4"})
+    assert (part.status_code, part.content) == (206, b"234")
+    assert part.headers["content-range"] == "bytes 2-4/10"
+    assert (await http.get("/family/video/evan.jpg")).headers["content-type"] == "image/jpeg"
+
+
+async def test_only_the_family_s_videos_are_served(browser, clip):
+    http = browser()
+    for name in ("stranger.mp4", "becky.mp4", "..%2Fsecret.mp4", "%2e%2e/secret.mp4",
+                 "..%5Csecret.mp4", "evan.yaml", "evan"):
+        assert (await http.get(f"/family/video/{name}")).status_code in (404, 422), name
+
+
+async def test_videos_stay_on_the_home_network(browser, clip):
+    assert (await browser("8.8.8.8").get("/family/video/evan.mp4")).status_code == 403
+    evil = browser(base="http://evil.example.com")
+    assert (await evil.get("/family/video/evan.mp4")).status_code == 403

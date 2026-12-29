@@ -18,6 +18,7 @@
   <div class="fam-tabs" role="tablist" aria-label="Sections">
     <button type="button" role="tab" id="tab-people" aria-controls="panel-people" aria-selected="true">People</button>
     <button type="button" role="tab" id="tab-globe" aria-controls="panel-globe" aria-selected="false" tabindex="-1">Globe</button>
+    <button type="button" role="tab" id="tab-videos" aria-controls="panel-videos" aria-selected="false" tabindex="-1">Videos</button>
     <button type="button" role="tab" id="tab-zero" aria-controls="panel-zero" aria-selected="false" tabindex="-1">Zero the hands</button>
   </div>
 </header>
@@ -59,6 +60,14 @@
       </div>
       <ul class="people" id="globe-list" aria-label="Everyone's location"></ul>
     </div>
+  </section>
+
+  <section role="tabpanel" id="panel-videos" aria-labelledby="tab-videos" hidden>
+    <h2>The clock's portraits</h2>
+    <p class="note" id="videos-none" hidden>No videos have been added to this clock yet.</p>
+    <button type="button" class="big" id="videos-play" hidden>Pause videos</button>
+    <ul class="portraits" id="portraits" aria-label="Everyone's portrait and location"></ul>
+    <p class="hint">These are the videos on the clock's own round screens. They have no sound.</p>
   </section>
 
   <section role="tabpanel" id="panel-zero" aria-labelledby="tab-zero" hidden>

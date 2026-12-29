@@ -739,6 +739,7 @@ number from changing.
 * **People**: a dial and a list. It shows where each person *is*, worked out from
   their location, so it is right even when the motors are off or a hand is not set.
 * **Globe**: the same people on a map.
+* **Videos**: the portraits from the clock's round screens.
 * **Zero the hands**: section 4, one hand at a time, behind a family PIN.
 
 **Everybody on the WiFi can see where the family is, guests included.** Put
@@ -771,6 +772,26 @@ minutes. **STOP never needs the PIN.**
 
 After a nudge or a STOP from this page, location updates leave the hand alone for
 two minutes, so it does not drive off while somebody is looking at it.
+
+### The videos
+
+They are home videos and this repository is public, so they are **not in git**.
+They live only in `var/family-videos/` on the Pi, two files a person:
+`becky.mp4` and `becky.jpg`. Anybody on the WiFi can watch them. To make them
+again from the original recordings, on a PC:
+
+```bash
+pip install imageio-ffmpeg
+python tools/make_family_videos.py <folder with Becky.MOV and the rest> family-videos
+scp -r family-videos hunterboys@weasley-clock:HunterClock/var/
+rm -r family-videos
+```
+
+No restart is needed. A new recording needs its own trim and crop: change the
+person's line in `CLIPS` in that script. To take somebody's video off the page,
+delete their two files.
+
+On an iPhone in Low Power Mode the videos wait for **Play videos** to be pressed.
 
 ### If it does not open
 
