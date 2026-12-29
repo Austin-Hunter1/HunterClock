@@ -34,6 +34,9 @@ body { font-size: 17px; }
 .hint { color: var(--muted); font-size: 15px; margin: 10px 0 0; }
 .foot { margin-top: 28px; }
 .note { font-size: 16px; }
+.how-link { margin: 28px 0 0; }
+.how-link a { display: inline-block; padding: 12px 0; font-size: 18px; font-weight: 600; }
+.how-link + .foot { margin-top: 4px; }
 
 #fam-dial svg { display: block; width: 100%; max-width: 520px; margin: 0 auto; }
 #fam-dial text { font-family: var(--body); font-weight: 600; }

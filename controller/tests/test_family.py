@@ -9,6 +9,7 @@ import time
 import httpx
 import pytest
 
+from clockd import geo
 from clockd.auth import hash_password
 from clockd.config import ConfigError, load_config
 from clockd.web import create_app
@@ -460,3 +461,53 @@ async def test_videos_stay_on_the_home_network(browser, clip):
     assert (await browser("8.8.8.8").get("/family/video/evan.mp4")).status_code == 403
     evil = browser(base="http://evil.example.com")
     assert (await evil.get("/family/video/evan.mp4")).status_code == 403
+
+
+# -- the page that explains the clock ------------------------------------------
+
+PARTS = ("idea", "where", "far", "angle", "motors", "hands", "zero", "screens")
+
+
+async def test_the_explainer_follows_the_same_rules(browser):
+    page = await browser().get("/family/how")
+    assert page.status_code == 200
+    assert "default-src 'self'" in page.headers["content-security-policy"]
+    assert (await browser("8.8.8.8").get("/family/how")).status_code == 403
+    rebound = browser(base="http://evil.example.com:8080")
+    assert (await rebound.get("/family/how")).status_code != 200
+    assert 'href="/family/how"' in (await browser().get("/family")).text
+
+
+async def test_every_part_has_a_closed_engineering_section(browser):
+    html = (await browser().get("/family/how")).text
+    for part in PARTS:
+        assert f'href="#{part}"' in html
+        section = html.split(f'<section class="part" id="{part}">')[1].split("</section>")[0]
+        assert section.count("<details>") == 1, part
+        # The plain version comes first and has no equations in it.
+        assert "<math" not in section.split("<details>")[0], part
+    assert "<details open" not in html
+
+
+async def test_the_explainer_is_self_contained_and_says_nothing_private(browser, stack):
+    http = browser()
+    html = (await http.get("/family/how")).text
+    for asset in ("how.css", "how.js"):
+        reply = await http.get(f"/static/{asset}")
+        assert reply.status_code == 200
+        assert "http://" not in reply.text and "https://" not in reply.text
+    assert "https://" not in html
+    assert html.count("http://") == 1  # the icon's SVG namespace, which is not fetched
+    home = stack.config.home
+    for coordinate in (home.lat, home.lon):
+        assert f"{abs(coordinate):.2f}" not in html
+    assert "Minnetonka" not in html
+
+
+async def test_the_explainer_quotes_the_real_dial(browser):
+    html = (await browser().get("/family/how")).text
+    for km, shown in ((1, "1"), (10, "10"), (100, "100"), (1000, "1,000"), (10000, "10,000")):
+        angle = f"{geo.distance_to_angle(km):.1f}".removesuffix(".0")
+        assert f"<td>{shown}</td><td>{angle}&deg;</td>" in html
+    assert f"{geo.MAX_DISTANCE_KM:,.0f}&nbsp;km" in html
+    assert f"{geo.haversine_km(44.98, -93.27, 40.01, -105.27):,.0f}&nbsp;km" in html

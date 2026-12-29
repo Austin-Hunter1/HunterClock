@@ -344,6 +344,13 @@ def create_family_router(
             headers=SECURITY_HEADERS,
         )
 
+    @router.get("/how", response_class=HTMLResponse)
+    async def how_page(request: Request) -> Response:
+        """How the clock works, in plain words and then in engineering ones."""
+        return templates.TemplateResponse(
+            request, "how.html", {"title": config.web.title}, headers=SECURITY_HEADERS
+        )
+
     @router.get("/api/state")
     async def state() -> dict[str, Any]:
         """One snapshot, for the polling fallback."""

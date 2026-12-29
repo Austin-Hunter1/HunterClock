@@ -740,6 +740,9 @@ number from changing.
   their location, so it is right even when the motors are off or a hand is not set.
 * **Globe**: the same people on a map.
 * **Videos**: the portraits from the clock's round screens.
+* **How does the clock work?** (link at the bottom, `/family/how`): an explanation in
+  plain words, with an engineering version of each part that opens underneath. It
+  has no live data. If the drive or the motor settings change, update its text.
 * **Zero the hands**: section 4, one hand at a time, behind a family PIN.
 
 **Everybody on the WiFi can see where the family is, guests included.** Put

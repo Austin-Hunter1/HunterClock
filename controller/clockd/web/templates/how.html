@@ -1,0 +1,525 @@
+<!doctype html>
+{# Two readings of every part: plain words for anybody, then a closed section at
+   second-year engineering level. No live data and no scripts are needed to read
+   it, and nothing loads from outside, like the family page it belongs to.
+   Where the numbers come from: docs/ARCHITECTURE.md, clockd/geo.py,
+   firmware/pico/motion.py, and build_cad.py on the ball-chain drive's branch. #}
+<html lang="en" data-feed="own">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How the clock works &middot; {{ title }}</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/family.css">
+<link rel="stylesheet" href="/static/how.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='44' fill='%23FBF7EE' stroke='%23C8A464' stroke-width='6'/><line x1='50' y1='50' x2='50' y2='16' stroke='%23A8672B' stroke-width='7' stroke-linecap='round'/></svg>">
+</head>
+<body class="how">
+<a class="skip" href="#content">Skip to content</a>
+<header class="fam-top">
+  <p class="back"><a href="/family">&larr; Back to the clock</a></p>
+  <h1>How the clock works</h1>
+</header>
+
+<main id="content" tabindex="-1">
+  <p class="lead">This clock does not tell the time. It tells you how far away everybody is.
+    Here is how a phone in somebody&rsquo;s pocket ends up moving a hand on the clock.</p>
+
+  <ol class="flow" aria-label="The journey from phone to hand">
+    <li><strong>Phone</strong> works out where it is</li>
+    <li><strong>Apple and the clock&rsquo;s computer</strong> pass the message on</li>
+    <li><strong>Math</strong> turns the place into a distance, then an angle</li>
+    <li><strong>Motor</strong> turns by that angle</li>
+    <li><strong>Hand</strong> points to how far away they are</li>
+  </ol>
+
+  <p>Each part starts with the simple version. To see the engineering behind it, open
+    <strong>Go deeper</strong> at the end of that part.</p>
+  <p class="note">The clock is still being built. This page describes how it is designed to work. The motors,
+    the hands and the live words on the little screens are still being finished.</p>
+
+  <nav aria-label="Parts of this page">
+    <ol class="contents">
+      <li><a href="#idea">The big idea</a></li>
+      <li><a href="#where">Where is everyone?</a></li>
+      <li><a href="#far">How far is that?</a></li>
+      <li><a href="#angle">Turning distance into an angle</a></li>
+      <li><a href="#motors">Motors that count their steps</a></li>
+      <li><a href="#hands">Six hands, one center</a></li>
+      <li><a href="#zero">Teaching it where 12 is</a></li>
+      <li><a href="#screens">Moving portraits and messages</a></li>
+    </ol>
+  </nav>
+  <button type="button" id="open-all" hidden>Open every &ldquo;Go deeper&rdquo;</button>
+
+  <!-- 1 ------------------------------------------------------------------ -->
+  <section class="part" id="idea">
+    <h2>1. The big idea</h2>
+    <p>In the Harry Potter books, the Weasley family has a clock with one hand for each person. It shows where
+      they are, not what time it is. Ours has six hands too, but each one shows <strong>how far that person is
+      from home</strong>.</p>
+    <p>Straight up, where 12 would be, means <strong>home</strong>. The farther away you go, the farther your hand
+      turns, the same way a normal clock&rsquo;s hands turn. If you could travel to the exact opposite side of the
+      Earth, your hand would go all the way round.</p>
+    <p>Different small computers do different jobs, like players on a team. One does the thinking, one runs the
+      motors, and six more each look after one little screen.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of the big idea</span></summary>
+      <h3>The system</h3>
+      <div class="wide" tabindex="0" role="region" aria-label="Table: what each computer does">
+      <table>
+        <thead><tr><th>Computer</th><th>Runs</th><th>Job</th></tr></thead>
+        <tbody>
+          <tr><td>Raspberry Pi 4</td><td>Linux, Python</td><td>Collects locations, filters them, does the math, serves this website</td></tr>
+          <tr><td>Raspberry Pi Pico (RP2040)</td><td>MicroPython, one program</td><td>Every step pulse for six motors, plus a safety stop</td></tr>
+          <tr><td>6 &times; ESP32</td><td>C++</td><td>One round screen each, over WiFi</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <h3>Why not one computer?</h3>
+      <p>The reason is <strong>timing</strong>. At normal speed one motor needs 800 pulses a second. Six moving
+        together need 6 &times; 800 = 4,800 a second, or one about every 208&nbsp;&micro;s. Linux shares its
+        processor between many programs and gives no promise about when any of them runs. A pause of a few
+        milliseconds is invisible on a web page, but it is several missing pulses to a motor. The Pico runs nothing
+        but this job, so it can keep the beat.</p>
+      <p>The Pi sends the Pico only the destination, as one line of text over USB:</p>
+      <pre><code>{"seq": 7, "cmd": "move", "ch": 2, "target": 1600}</code></pre>
+      <p>It means &ldquo;motor 2, go to step 1,600&rdquo;. The Pico plans the movement itself. If the Pi hesitates
+        halfway through, the motor does not notice.</p>
+      <h3>What happens when something fails</h3>
+      <p>Splitting the work also separates the failures:</p>
+      <ul>
+        <li><strong>The Pi stops:</strong> the Pico hears nothing for 10 seconds, brings the hands to a gentle stop and holds them.</li>
+        <li><strong>The Pico stops:</strong> the hands stay put, but the locations, screens and website carry on.</li>
+        <li><strong>The internet stops:</strong> each hand holds its last known place. After 6 hours without news it is marked as old.</li>
+        <li><strong>One screen stops:</strong> nothing else is affected.</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- 2 ------------------------------------------------------------------ -->
+  <section class="part" id="where">
+    <h2>2. Where is everyone?</h2>
+    <figure>
+      <svg viewBox="0 0 340 214" role="img" aria-label="Three circles, one around each satellite. All three cross at a single point, where the phone is.">
+        <g fill="none" stroke-width="2.5">
+          <circle cx="105" cy="82" r="76" stroke="var(--accent)"/><circle cx="235" cy="82" r="76" stroke="var(--info)"/><circle cx="170" cy="166" r="44.6" stroke="var(--ok)"/>
+        </g>
+        <g fill="var(--ink)"><circle cx="105" cy="82" r="5"/><circle cx="235" cy="82" r="5"/><circle cx="170" cy="166" r="5"/></g>
+        <circle cx="170" cy="121.4" r="8" fill="var(--bad)" stroke="var(--surface)" stroke-width="2"/>
+        <g font-size="15" fill="var(--ink)" text-anchor="middle"><text x="84" y="68">satellite 1</text><text x="256" y="68">satellite 2</text><text x="170" y="190">satellite 3</text><text x="284" y="198" font-weight="700">phone</text></g>
+        <line x1="178" y1="126" x2="260" y2="186" stroke="var(--ink)" stroke-width="2"/>
+      </svg>
+      <figcaption>Each circle is every place that is the right distance from one satellite. Only one spot is on all of them.</figcaption>
+    </figure>
+    <p>High above you, satellites are sending out radio signals that say, in effect, &ldquo;I am here, and the time is
+      exactly this.&rdquo; Radio travels at the speed of light. That is very fast, but it still takes a moment. By
+      checking how late each signal arrives, a phone can work out how far away each satellite is.</p>
+    <p>Knowing one distance is not enough. But if you know your distance from several satellites, there is only one
+      place you can be. This is <strong>GPS</strong>. Indoors, phones also use nearby WiFi and phone towers as clues.</p>
+    <p>Everyone in the family has agreed to share their location. The clock&rsquo;s computer asks for the latest
+      places every few minutes. It ignores any that are too blurry or too old.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of finding a phone</span></summary>
+      <h3>Four unknowns, four satellites</h3>
+      <p>Satellites carry atomic clocks. A phone has a cheap quartz one, and light covers about 300&nbsp;m in one
+        microsecond, so the phone&rsquo;s own clock error matters a great deal. The receiver treats that error as one
+        more unknown. For each satellite <i>i</i> at a known position, the measured
+        <strong>pseudorange</strong> is</p>
+      <div class="eq"><math display="block"><msub><mi>&rho;</mi><mi>i</mi></msub><mo>=</mo><msqrt><msup><mrow><mo>(</mo><mi>x</mi><mo>&minus;</mo><msub><mi>x</mi><mi>i</mi></msub><mo>)</mo></mrow><mn>2</mn></msup><mo>+</mo><msup><mrow><mo>(</mo><mi>y</mi><mo>&minus;</mo><msub><mi>y</mi><mi>i</mi></msub><mo>)</mo></mrow><mn>2</mn></msup><mo>+</mo><msup><mrow><mo>(</mo><mi>z</mi><mo>&minus;</mo><msub><mi>z</mi><mi>i</mi></msub><mo>)</mo></mrow><mn>2</mn></msup></msqrt><mo>+</mo><mi>c</mi><mi>b</mi></math></div>
+      <p>In words: the true straight-line distance, plus the speed of light <i>c</i> times the phone&rsquo;s clock
+        error <i>b</i>. The unknowns are <i>x</i>, <i>y</i>, <i>z</i> and <i>b</i>, so it takes at least
+        <strong>four</strong> satellites. The equations are nonlinear. The usual solution is to linearize about a
+        guess, solve by least squares and repeat. Extra satellites average out noise. The picture above is the flat
+        version with a perfect clock, which is why three circles are enough there.</p>
+      <h3>From the phone to the clock</h3>
+      <p>The phones report to Apple&rsquo;s Find My. A program on the Pi called <strong>Home Assistant</strong> signs in
+        to one Family Sharing account and collects everybody&rsquo;s latest position. The clock&rsquo;s controller then
+        reads one person at a time, in turn: everyone once per 30 minutes by day (one every 5 minutes) and once per
+        60 minutes at night. Taking turns also keeps six motors from starting together, which is the hardest moment
+        for the power supply. Home Assistant asks Apple on its own schedule, so a position can be older than
+        the clock&rsquo;s last check.</p>
+      <h3>Which reports to believe</h3>
+      <p>Phones sometimes send nonsense. A report is rejected when</p>
+      <ul>
+        <li>its stated accuracy is worse than 2&nbsp;km, which usually means a phone-tower guess;</li>
+        <li>it is more than 24 hours old, or older than one already accepted;</li>
+        <li>its coordinates are impossible, or it repeats the last one.</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- 3 ------------------------------------------------------------------ -->
+  <section class="part" id="far">
+    <h2>3. How far is that?</h2>
+    <figure>
+      <svg viewBox="0 0 340 206" role="img" aria-label="Two places on a round Earth. A dashed straight line goes through the ground between them. A solid curved line follows the surface.">
+        <circle cx="170" cy="112" r="84" fill="var(--sunken)" stroke="var(--edge)" stroke-width="2"/>
+        <g fill="none" stroke="var(--edge)" stroke-width="1"><ellipse cx="170" cy="112" rx="36" ry="84"/><line x1="86" y1="112" x2="254" y2="112"/></g>
+        <path d="M97.3 70 A84 84 0 0 1 242.7 70" fill="none" stroke="var(--accent)" stroke-width="5"/>
+        <line x1="97.3" y1="70" x2="242.7" y2="70" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 5"/>
+        <g fill="var(--bad)" stroke="var(--surface)" stroke-width="2"><circle cx="97.3" cy="70" r="7"/><circle cx="242.7" cy="70" r="7"/></g>
+        <g font-size="15" fill="var(--ink)" text-anchor="middle"><text x="54" y="66">home</text><text x="284" y="66">you</text><text x="170" y="19" font-weight="700">over the ground</text><text x="170" y="91">tunnel</text></g>
+      </svg>
+      <figcaption>The clock measures along the curve, because nobody travels by tunnel.</figcaption>
+    </figure>
+    <p>The clock now knows two places: home, and where you are. Each is a pair of numbers.
+      <strong>Latitude</strong> says how far north or south you are. <strong>Longitude</strong> says how far east or
+      west.</p>
+    <p>You can&rsquo;t just put a ruler on a flat map, because the Earth is round. Flat maps stretch some parts. So
+      the clock measures along the curve of the Earth, the way a piece of string would lie on a globe. It is the
+      shortest path a plane could fly.</p>
+    <p>That is not the same as driving distance. Roads bend, so a car trip is always longer.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of measuring distance</span></summary>
+      <h3>The haversine formula</h3>
+      <p>Treat the Earth as a sphere of radius <i>R</i> = 6,371&nbsp;km. For latitudes <i>&phi;</i> and longitudes
+        <i>&lambda;</i>, in radians:</p>
+      <div class="eq"><math display="block"><mi>a</mi><mo>=</mo><msup><mi>sin</mi><mn>2</mn></msup><mfrac><mrow><mi>&Delta;</mi><mi>&phi;</mi></mrow><mn>2</mn></mfrac><mo>+</mo><mi>cos</mi><mspace width=".17em"/><msub><mi>&phi;</mi><mn>1</mn></msub><mspace width=".2em"/><mi>cos</mi><mspace width=".17em"/><msub><mi>&phi;</mi><mn>2</mn></msub><mspace width=".2em"/><msup><mi>sin</mi><mn>2</mn></msup><mfrac><mrow><mi>&Delta;</mi><mi>&lambda;</mi></mrow><mn>2</mn></mfrac></math>
+      <math display="block"><mi>d</mi><mo>=</mo><mn>2</mn><mi>R</mi><mspace width=".2em"/><mi>arcsin</mi><msqrt><mi>a</mi></msqrt></math></div>
+      <p>In words: <i>a</i> is the squared half-length of the straight chord between the two points on a sphere of
+        radius 1. The arcsine turns that chord back into an angle at the Earth&rsquo;s center, and an angle
+        times a radius is an arc length.</p>
+      <h3>Worked example: Minneapolis to Boulder</h3>
+      <p>City centers: 44.98&deg;&nbsp;N, 93.27&deg;&nbsp;W and 40.01&deg;&nbsp;N, 105.27&deg;&nbsp;W.</p>
+      <ul>
+        <li><i>&Delta;&phi;</i> = 4.97&deg;, so sin&sup2;(2.485&deg;) = 0.00188</li>
+        <li><i>&Delta;&lambda;</i> = 12.00&deg;, so sin&sup2;(6&deg;) = 0.01093</li>
+        <li><i>a</i> = 0.00188 + 0.7074 &times; 0.7659 &times; 0.01093 = 0.00780</li>
+        <li><i>d</i> = 2 &times; 6,371 &times; arcsin(0.0883) = <strong>1,127&nbsp;km</strong></li>
+      </ul>
+      <h3>Why this formula?</h3>
+      <p>The shorter spherical law of cosines takes the arccosine of a number very close to 1 when two points are
+        near each other, and rounding can then spoil the answer. Haversine stays accurate at small distances, which is
+        where the family usually is.</p>
+      <h3>Is a sphere good enough?</h3>
+      <p>The Earth bulges at the equator, so a sphere can be wrong by up to about 0.5%. On this dial, that moves a
+        hand by at most 0.18&deg;. The clock does not bother to move a hand for less than 0.5&deg;, so
+        a better Earth model would make no visible difference.</p>
+    </details>
+  </section>
+
+  <!-- 4 ------------------------------------------------------------------ -->
+  <section class="part" id="angle">
+    <h2>4. Turning distance into an angle</h2>
+    <p>Here is a puzzle. One person might be 5&nbsp;km away and another 7,500&nbsp;km away. If every kilometer moved
+      the hand by the same amount, the nearby person&rsquo;s hand would hardly leave 12. You would never see it move.</p>
+    <p>So the clock uses a different rule: <strong>each equal turn means ten times farther</strong>. Going from 1 to
+      10&nbsp;km turns the hand a bit less than a quarter of the way round. Going from 10 to 100&nbsp;km turns it by the
+      same amount again. So does going from 100 to 1,000&nbsp;km.</p>
+    <p>Short trips and long trips both show up. Try it:</p>
+    <div class="card try">
+      <svg viewBox="50 50 360 360" role="img" aria-labelledby="try-km try-deg">
+        <circle cx="230" cy="230" r="172" fill="var(--dial)" stroke="var(--brass)" stroke-width="5"/>
+        <g id="try-ticks" stroke="var(--edge)" stroke-width="3">
+          <line x1="230" y1="58" x2="230" y2="80"/><line x1="401" y1="211.1" x2="379.1" y2="213.5"/><line x1="267.6" y1="397.8" x2="262.8" y2="376.4"/><line x1="67.3" y1="285.7" x2="88.1" y2="278.6"/><line x1="156.7" y1="74.4" x2="166.1" y2="94.3"/>
+        </g>
+        <path id="try-hand" d="M 233.4 217.4 L 81.4 270.2 L 226.6 242.6 Z" fill="var(--accent)" stroke="var(--ink)" stroke-width="1.5"/>
+        <g stroke="var(--dial)" stroke-width="6" stroke-linejoin="round" paint-order="stroke" fill="var(--ink)" font-size="22" text-anchor="middle" font-weight="600">
+          <text x="230" y="106">HOME</text><text x="344" y="226">10 km</text><text x="254" y="358">100 km</text><text x="130" y="272">1,000 km</text><text x="172" y="128">10,000</text>
+        </g>
+        <circle cx="230" cy="230" r="14" fill="var(--brass)" stroke="var(--ink)" stroke-width="1.5"/>
+      </svg>
+      <p class="readout"><span id="try-km">1,107 km (688 miles)</span> <span id="try-deg">Hand at 254.8 degrees</span></p>
+      <div id="try-controls" hidden>
+        <label for="try-range">Distance from home</label>
+        <input type="range" id="try-range" min="0" max="360" step="0.1" value="254.8">
+        <div class="places" role="group" aria-label="Try a place">
+          <button type="button" data-km="1">Home</button>
+          <button type="button" data-km="32.75">St. Paul</button>
+          <button type="button" data-km="551.8">Wheaton</button>
+          <button type="button" data-km="1106.7">Boulder</button>
+          <button type="button" data-km="2337.7">Corvallis</button>
+          <button type="button" data-km="7537.2">Warsaw</button>
+        </div>
+      </div>
+      <p class="hint">This is only a drawing. It does not move the real clock.</p>
+    </div>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of the dial</span></summary>
+      <h3>A logarithmic scale</h3>
+      <p>The largest possible distance is half the Earth&rsquo;s circumference,
+        <i>&pi;R</i> = 20,015&nbsp;km. The hand angle, in degrees clockwise from 12, is</p>
+      <div class="eq"><math display="block"><mi>&theta;</mi><mo>=</mo><mn>360</mn><mo>&times;</mo><mfrac><mrow><msub><mi>log</mi><mn>10</mn></msub><mi>d</mi></mrow><mrow><msub><mi>log</mi><mn>10</mn></msub><mrow><mo>(</mo><mi>&pi;</mi><mi>R</mi><mo>)</mo></mrow></mrow></mfrac></math></div>
+      <p>In words: the hand shows what fraction of the way to the far side of the Earth you are, counted in powers of
+        ten. Since log<sub>10</sub>(20,015) = 4.301, every factor of ten is 360 &divide; 4.301 =
+        <strong>83.7&deg;</strong>. It is the same idea as decibels or earthquake magnitudes.</p>
+      <div class="wide" tabindex="0" role="region" aria-label="Table: distance and angle">
+      <table>
+        <thead><tr><th>Distance (km)</th><th>Angle</th><th>Turn for 1 km more</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>0&deg;</td><td>25.2&deg;</td></tr>
+          <tr><td>10</td><td>83.7&deg;</td><td>3.5&deg;</td></tr>
+          <tr><td>100</td><td>167.4&deg;</td><td>0.36&deg;</td></tr>
+          <tr><td>1,000</td><td>251.1&deg;</td><td>0.036&deg;</td></tr>
+          <tr><td>10,000</td><td>334.8&deg;</td><td>0.0036&deg;</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <h3>Sensitivity</h3>
+      <p>Differentiating gives</p>
+      <div class="eq"><math display="block"><mfrac><mrow><mi>d</mi><mi>&theta;</mi></mrow><mrow><mi>d</mi><mi>d</mi></mrow></mfrac><mo>=</mo><mfrac><mn>360</mn><mrow><mi>ln</mi><mrow><mo>(</mo><mi>&pi;</mi><mi>R</mi><mo>)</mo></mrow></mrow></mfrac><mo>&times;</mo><mfrac><mn>1</mn><mi>d</mi></mfrac><mo>&asymp;</mo><mfrac><mrow><mn>36.3</mn><mi>&deg;</mi></mrow><mi>d</mi></mfrac></math></div>
+      <p>In words: a given <em>percentage</em> change in distance always turns the hand by the same amount. The 0.5&deg;
+        threshold for moving a hand is a change of about 1.4%, wherever you are: 140&nbsp;m at 10&nbsp;km, or
+        14&nbsp;km at 1,000&nbsp;km.</p>
+      <h3>Two details</h3>
+      <ul>
+        <li><strong>Why 1&nbsp;km is the minimum.</strong> log(0) is minus infinity, and below 1&nbsp;km the log is
+          negative. Anything closer than 1&nbsp;km counts as 1&nbsp;km, which gives exactly 0&deg;: home.</li>
+        <li><strong>The short way round.</strong> Coming home from 324.5&deg;, the hand turns forward 35.5&deg;
+          instead of back 324.5&deg;. The controller picks the shorter move with
+          <span class="nowrap">&Delta; = ((<i>&theta;</i><sub>new</sub> &minus; <i>&theta;</i><sub>old</sub> + 180) mod 360) &minus; 180</span>.
+          Nothing stops a hand turning forever, because no wires turn with it.</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- 5 ------------------------------------------------------------------ -->
+  <section class="part" id="motors">
+    <h2>5. Motors that count their steps</h2>
+    <figure>
+      <svg viewBox="0 0 340 210" role="img" aria-label="A magnet that can spin, with four coils of wire around it. The top coil is switched on and the magnet points at it. The right coil is next.">
+        <g fill="var(--sunken)" stroke="var(--edge)" stroke-width="2"><rect x="147" y="162" width="46" height="30" rx="4"/><rect x="82" y="87" width="30" height="46" rx="4"/></g>
+        <rect x="147" y="28" width="46" height="30" rx="4" fill="var(--accent)" stroke="var(--ink)" stroke-width="2"/>
+        <rect x="228" y="87" width="30" height="46" rx="4" fill="var(--sunken)" stroke="var(--accent)" stroke-width="3" stroke-dasharray="5 4"/>
+        <circle cx="170" cy="110" r="46" fill="none" stroke="var(--line)" stroke-width="2"/>
+        <path d="M170 68 L183 110 L157 110 Z" fill="var(--bad)"/><path d="M170 152 L183 110 L157 110 Z" fill="var(--edge)"/><circle cx="170" cy="110" r="5" fill="var(--ink)"/>
+        <path d="M194 62 A54 54 0 0 1 216 82" fill="none" stroke="var(--ink)" stroke-width="2.5"/><path d="M221 90 L209 84 L219 76 Z" fill="var(--ink)"/>
+        <g font-size="15" fill="var(--ink)" text-anchor="middle"><text x="170" y="19" font-weight="700">on now</text><text x="296" y="115">on next</text></g>
+      </svg>
+      <figcaption>Switch the coils on in turn and the magnet follows, one small step at a time.</figcaption>
+    </figure>
+    <p>A fan motor just spins. The clock needs motors that can turn by an exact amount and then stop. It uses
+      <strong>stepper motors</strong>.</p>
+    <p>Inside is a magnet with coils of wire around it. Electricity turns a coil into a magnet that you can switch on
+      and off. Switch the coils on in order and the middle follows them, one tiny click at a time.</p>
+    <p>These motors take 200 clicks to go round once, and clever electronics split each click into 16 smaller ones.
+      That makes <strong>3,200 tiny steps</strong> in a full turn. To turn by an exact amount, the computer
+      just counts. It is like walking across a dark room by counting your paces.</p>
+    <p>The hands also start slowly, speed up, then slow down before stopping, like a car at a stop sign. A sudden
+      jerk could make a motor miss a step.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of the motors</span></summary>
+      <h3>Microstepping</h3>
+      <p>The motors are two-phase hybrid steppers with a 1.8&deg; full step (360 &divide; 200). One full step is 90
+        electrical degrees. An A4988 driver on a 12&nbsp;V supply sets the two coil currents to</p>
+      <div class="eq"><math display="block"><msub><mi>i</mi><mi>A</mi></msub><mo>=</mo><mi>I</mi><mi>cos</mi><mspace width=".17em"/><mi>&alpha;</mi><mo>,</mo><mspace width="1em"/><msub><mi>i</mi><mi>B</mi></msub><mo>=</mo><mi>I</mi><mi>sin</mi><mspace width=".17em"/><mi>&alpha;</mi></math></div>
+      <p>In words: the two currents are the sideways and upward parts of one rotating arrow of constant length. The
+        rotor follows the arrow. With 1/16 stepping, each pulse advances <i>&alpha;</i> by 5.625&deg; electrical, which
+        turns the shaft 0.1125&deg;. That is 200 &times; 16 = 3,200 microsteps per turn. Microstepping mainly buys
+        smooth, quiet motion. Friction limits its real accuracy to less than its resolution.</p>
+      <h3>The speed profile</h3>
+      <figure>
+        <svg viewBox="0 0 340 176" role="img" aria-label="Graph of speed against time. Speed rises in a straight line for half a second, stays level at 800 steps per second, then falls in a straight line for half a second.">
+          <path d="M50 140 L110 50 L230 50 L290 140 Z" fill="var(--accent)" fill-opacity=".18" stroke="var(--accent)" stroke-width="3"/>
+          <path d="M50 22 V140 H326" fill="none" stroke="var(--ink)" stroke-width="2"/>
+          <g stroke="var(--edge)" stroke-dasharray="4 4"><line x1="110" y1="50" x2="110" y2="140"/><line x1="230" y1="50" x2="230" y2="140"/></g>
+          <g font-size="15" fill="var(--ink)" text-anchor="middle"><text x="25" y="55">800</text><text x="80" y="160">0.5 s</text><text x="170" y="160">steady</text><text x="260" y="160">0.5 s</text><text x="170" y="101">area = steps</text><text x="170" y="22">steps per second</text></g>
+        </svg>
+        <figcaption>A trapezoidal profile. The area under it is the distance moved.</figcaption>
+      </figure>
+      <p>Cruise speed is <i>v</i> = 800 microsteps/s and acceleration is <i>a</i> = 1,600 microsteps/s&sup2;. Speeding up takes
+        <i>v</i>/<i>a</i> = 0.5&nbsp;s and covers <i>v</i>&sup2;/2<i>a</i> = 200 microsteps. A full motor turn therefore takes
+        3,200/800 + 0.5 = <strong>4.5&nbsp;s</strong>. A move shorter than 400 microsteps never reaches cruise speed,
+        and the trapezoid becomes a triangle.</p>
+      <p>The Pico does not store a curve. Before every step, with <i>s</i> steps left, it picks</p>
+      <div class="eq"><math display="block"><msub><mi>v</mi><mtext>next</mtext></msub><mo>=</mo><mi>min</mi><mrow><mo>(</mo><msub><mi>v</mi><mtext>max</mtext></msub><mo>,</mo><msqrt><mrow><mn>2</mn><mi>a</mi><mi>s</mi></mrow></msqrt><mo>,</mo><msqrt><mrow><msup><mi>v</mi><mn>2</mn></msup><mo>+</mo><mn>2</mn><mi>a</mi></mrow></msqrt><mo>)</mo></mrow></math></div>
+      <p>In words: never faster than the limit, never too fast to stop in time, and never a bigger jump than the
+        acceleration allows. The middle and right terms are both <i>v</i>&sup2; = 2<i>as</i>, once for braking and once for one
+        step of speeding up.</p>
+      <h3>Open loop</h3>
+      <p>Nothing measures whether the shaft really turned. The rotor hangs a little behind the magnetic field, and
+        the restoring torque is roughly</p>
+      <div class="eq"><math display="block"><mi>T</mi><mo>&asymp;</mo><msub><mi>T</mi><mtext>max</mtext></msub><mi>sin</mi><mrow><mo>(</mo><mn>50</mn><mi>&delta;</mi><mo>)</mo></mrow></math></div>
+      <p>where <i>&delta;</i> is the lag angle and 50 is the number of rotor pole pairs. If the load ever exceeds
+        <i>T</i><sub>max</sub>, the rotor slips to the next stable position, 4 full steps or <strong>7.2&deg;</strong>
+        away, and the software never knows. That is why the clock moves gently. Calculated acceleration
+        torque is only a few percent of what the motors can hold, even at the software&rsquo;s speed limits. That is an
+        <em>estimate</em>: it leaves out friction in the tubes, and has not been measured on the finished clock.</p>
+    </details>
+  </section>
+
+  <!-- 6 ------------------------------------------------------------------ -->
+  <section class="part" id="hands">
+    <h2>6. Six hands, one center</h2>
+    <figure>
+      <svg viewBox="0 0 340 196" role="img" aria-label="On the left, a small wheel on a motor turns a big wheel through a loop of bead chain. On the right, seen from the end, a hollow motor shaft with four tubes nested inside it and a solid rod in the middle.">
+        <g fill="none" stroke="var(--ink)" stroke-width="5" stroke-dasharray="0.1 8.2" stroke-linecap="round"><path d="M41.7 74.2 L107.5 50.3 A48 48 0 1 1 107.5 140.7 L41.7 119.8 A24 24 0 0 1 41.7 74.2 Z" transform="translate(0 0)"/></g>
+        <circle cx="124" cy="95.5" r="42" fill="var(--sunken)" stroke="var(--brass)" stroke-width="3"/><circle cx="50" cy="97" r="17" fill="var(--accent)" stroke="var(--ink)" stroke-width="1.5"/><circle cx="124" cy="95.5" r="7" fill="var(--brass)" stroke="var(--ink)"/><circle cx="50" cy="97" r="4" fill="var(--ink)"/>
+        <g stroke="var(--ink)" stroke-width="1.5"><circle cx="262" cy="95.5" r="54" fill="var(--sunken)"/><circle cx="262" cy="95.5" r="45" fill="#5B5EA6"/><circle cx="262" cy="95.5" r="37" fill="#3E6470"/><circle cx="262" cy="95.5" r="29" fill="#A8672B"/><circle cx="262" cy="95.5" r="21" fill="#8A4B6B"/><circle cx="262" cy="95.5" r="12" fill="#B0562A"/></g>
+        <g font-size="15" fill="var(--ink)" text-anchor="middle"><text x="42" y="172">motor</text><text x="124" y="172">tube&rsquo;s wheel</text><text x="262" y="172">tubes, from the end</text></g>
+      </svg>
+      <figcaption>Left: a bead chain lets a small wheel turn a big one. Right: tubes inside tubes, each turning on its own.</figcaption>
+    </figure>
+    <p>All six hands turn around the same middle point, but each has to move on its own. How?</p>
+    <p>Imagine a thin straw inside a wider straw inside an even wider one. You can twist each without moving the others.
+      The clock does this with brass tubes. Every tube carries one hand at the front.</p>
+    <p>But six motors can&rsquo;t all sit in the middle of the clock. So most of them sit off to the side and turn their
+      tube with a loop of <strong>bead chain</strong>, the kind on a lamp or a bathtub plug. The beads drop into little
+      pockets on 3D-printed wheels, so the chain can&rsquo;t slip.</p>
+    <p>A small wheel turning a big wheel works like low gear on a bike. The big wheel turns more slowly, but with more
+      strength and finer control.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of the six-hand drive</span></summary>
+      <h3>The layout</h3>
+      <p>Becky&rsquo;s motor has a hollow shaft with an 8&nbsp;mm bore. It sits in line behind the dial, with her hand on
+        the shaft itself. The other five shafts pass through that bore. Four motors sit beside it and drive tubes by
+        chain. Micah&rsquo;s sits in line at the very back and turns a solid rod.</p>
+      <div class="wide" tabindex="0" role="region" aria-label="Table: how each hand is driven">
+      <table>
+        <thead><tr><th>Hand</th><th>Shaft (outside)</th><th>Drive</th><th>Steps per hand turn</th><th>Smallest move</th></tr></thead>
+        <tbody>
+          <tr><td>Becky</td><td>motor&rsquo;s own, 12 mm</td><td>direct</td><td>3,200</td><td>0.113&deg;</td></tr>
+          <tr><td>Evan</td><td>tube, 7.14 mm</td><td>18 : 36 pockets</td><td>6,400</td><td>0.056&deg;</td></tr>
+          <tr><td>Elijah</td><td>tube, 6.35 mm</td><td>12 : 36</td><td>9,600</td><td>0.038&deg;</td></tr>
+          <tr><td>Caleb</td><td>tube, 5.56 mm</td><td>12 : 36</td><td>9,600</td><td>0.038&deg;</td></tr>
+          <tr><td>Austin</td><td>tube, 4.76 mm</td><td>12 : 36</td><td>9,600</td><td>0.038&deg;</td></tr>
+          <tr><td>Micah</td><td>rod, 3.97 mm</td><td>direct</td><td>3,200</td><td>0.113&deg;</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>Each brass size is 1/32&nbsp;in smaller than the last, with a 0.014&nbsp;in wall. That leaves about
+        0.08&nbsp;mm of clearance between neighbors: loose enough to turn, tight enough not to wobble much.</p>
+      <h3>Ratio, speed and torque</h3>
+      <p>With ratio <i>G</i> = <i>N</i><sub>hand</sub>/<i>N</i><sub>motor</sub> and efficiency <i>&eta;</i>,</p>
+      <div class="eq"><math display="block"><msub><mi>&omega;</mi><mtext>hand</mtext></msub><mo>=</mo><mfrac><msub><mi>&omega;</mi><mtext>motor</mtext></msub><mi>G</mi></mfrac><mo>,</mo><mspace width="1em"/><msub><mi>T</mi><mtext>hand</mtext></msub><mo>=</mo><mi>&eta;</mi><mi>G</mi><msub><mi>T</mi><mtext>motor</mtext></msub></math></div>
+      <p>In words: a 3:1 drive gives a third of the speed and nearly three times the torque. A missed motor step also
+        shrinks to a third of the error at the hand. The price is time: at the same motor speed, a full turn takes
+        9,600/800 + 0.5 = 12.5&nbsp;s instead of 4.5&nbsp;s. Evan&rsquo;s motor is a larger size with a 12&nbsp;mm shaft. A
+        12-pocket wheel is only 15.5&nbsp;mm across at the beads, which leaves no room for that hole, so his has 18 pockets
+        and a 2:1 ratio.</p>
+      <h3>Fitting the chain</h3>
+      <p>The beads are 4.0&nbsp;mm apart (<i>p</i>) and sit on a circle of diameter</p>
+      <div class="eq"><math display="block"><mi>D</mi><mo>=</mo><mfrac><mi>p</mi><mrow><mi>sin</mi><mrow><mo>(</mo><mi>&pi;</mi><mo>/</mo><mi>N</mi><mo>)</mo></mrow></mrow></mfrac></math></div>
+      <p>which is 45.9&nbsp;mm for 36 pockets. A loop must contain a <strong>whole number of beads</strong>, so the motor
+        positions are set by the chain and not the other way round. For wheel radii <i>r</i><sub>1</sub>,
+        <i>r</i><sub>2</sub> and center distance <i>C</i>, the loop length is about
+        <span class="nowrap">2<i>C</i> + &pi;(<i>r</i><sub>1</sub> + <i>r</i><sub>2</sub>) + (<i>r</i><sub>1</sub> &minus; <i>r</i><sub>2</sub>)&sup2;/<i>C</i>.</span>
+        That gives a 58-bead loop with centers 60.6&nbsp;mm apart for Evan, and 56 beads at 61.8&nbsp;mm for the 3:1 drives.</p>
+      <h3>Direction and slack</h3>
+      <p>A chain turns both wheels the same way. But the four side motors are mounted facing backwards, so seen from
+        the front they turn the opposite way to the other two. The software reverses the sign for those hands.</p>
+      <p>Chain slack becomes <strong>backlash</strong>, a small dead zone when a hand changes direction. The design
+        allows 0.3&nbsp;mm of slack. At a radius of 23&nbsp;mm that could be up to roughly 0.7&deg;, as an estimate.</p>
+      <h3>Why not simply stack all six motors?</h3>
+      <p>That was the first design. Nose to tail, the motors measured 415&nbsp;mm (16.3&nbsp;in) deep. The real
+        cabinet has 229&nbsp;mm (9&nbsp;in). Moving four motors to the side is what made it fit.</p>
+    </details>
+  </section>
+
+  <!-- 7 ------------------------------------------------------------------ -->
+  <section class="part" id="zero">
+    <h2>7. Teaching it where 12 is</h2>
+    <figure>
+      <svg viewBox="0 0 340 176" role="img" aria-label="Left: a dial with a hand and a question mark. Right: the same dial with the hand straight up at 12 and a tick.">
+        <g fill="var(--dial)" stroke="var(--brass)" stroke-width="4"><circle cx="82" cy="78" r="60"/><circle cx="258" cy="78" r="60"/></g>
+        <g stroke="var(--edge)" stroke-width="3"><line x1="82" y1="20" x2="82" y2="30"/><line x1="258" y1="20" x2="258" y2="30"/></g>
+        <path d="M77.5 83.3 L118 108 L86.5 72.7 Z" fill="var(--accent)" stroke="var(--ink)"/><path d="M251 78 L258 32 L265 78 Z" fill="var(--ok)" stroke="var(--ink)"/>
+        <g fill="var(--brass)" stroke="var(--ink)"><circle cx="82" cy="78" r="6"/><circle cx="258" cy="78" r="6"/></g>
+        <text x="62" y="62" font-size="32" font-weight="700" text-anchor="middle" fill="var(--bad)">?</text>
+        <path d="M280 88 L288 97 L303 74" fill="none" stroke="var(--ok)" stroke-width="5"/>
+        <path d="M152 78 H180 M172 70 L182 78 L172 86" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
+        <g font-size="15" fill="var(--ink)" text-anchor="middle"><text x="82" y="164">&ldquo;Where am I?&rdquo;</text><text x="258" y="164">&ldquo;This is 12.&rdquo;</text></g>
+      </svg>
+      <figcaption>A person shows each hand where 12 is. After that, the clock can count.</figcaption>
+    </figure>
+    <p>Remember counting your paces in a dark room? It only works if you know where you started.</p>
+    <p>The clock can&rsquo;t see its own hands. So after it has been switched off, a person has to stand in front of it,
+      move each hand until it points straight up, and say &ldquo;this is 12&rdquo;. This is called
+      <strong>zeroing</strong>.</p>
+    <p>Until somebody does that, the clock won&rsquo;t follow locations with that hand. A hand that is
+      waiting is better than one that points to the wrong place and looks sure about it.</p>
+    <p>There is a safety rule too. If the computer that runs the motors stops hearing from the main computer for 10
+      seconds, it brings the hands to a stop.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of zeroing</span></summary>
+      <h3>Dead reckoning</h3>
+      <p>With no encoder or home switch, the position is an integral with an unknown starting value:</p>
+      <div class="eq"><math display="block"><mi>&theta;</mi><mo>=</mo><msub><mi>&theta;</mi><mn>0</mn></msub><mo>+</mo><mfrac><mn>360</mn><mi>S</mi></mfrac><mo>&times;</mo><mi>n</mi></math></div>
+      <p>In words: angle now equals the starting angle plus the steps counted, <i>n</i>, scaled by the steps per hand turn,
+        <i>S</i>. Zeroing supplies <i>&theta;</i><sub>0</sub>. Nothing in the electronics can.</p>
+      <p>Rounding does not build up. Each target is worked out as an absolute step count from zero, not
+        added to the last one, so the rounding error is never more than half a microstep. A <em>slipped</em>
+        step is different: it shifts <i>&theta;</i><sub>0</sub> and stays until somebody zeroes that hand again.</p>
+      <h3>The &ldquo;verified&rdquo; flag</h3>
+      <p>Each hand carries a flag that means &ldquo;a person has confirmed this&rdquo;. Location updates cannot move a hand
+        without it. It is cleared by anything that could make the count wrong:</p>
+      <ul>
+        <li><strong>The Pico restarting.</strong> It saves its count, but a hand may have been moved while the power was off.</li>
+        <li><strong>An emergency stop.</strong> Stopping dead can slip a rotor.</li>
+      </ul>
+      <p>The ordinary STOP button slows the motors down properly, so it keeps the count.</p>
+      <h3>The watchdog</h3>
+      <p>The Pi sends the Pico regular pings. If none arrives for 10 seconds, the Pico slows every motor to a stop and
+        reports a fault. It does this without help from the Pi, because the Pi is what may have failed.</p>
+      <h3>What would remove the human?</h3>
+      <p>A small magnet on each hand&rsquo;s wheel and a Hall-effect sensor beside it would give one known angle per turn.
+        The clock could then find 12 by itself and notice slipped steps. That is six more sensors and wires in a
+        very crowded space, so this version uses a person and is honest about what it doesn&rsquo;t know.</p>
+    </details>
+  </section>
+
+  <!-- 8 ------------------------------------------------------------------ -->
+  <section class="part" id="screens">
+    <h2>8. Moving portraits and messages</h2>
+    <figure>
+      <svg viewBox="0 0 340 150" role="img" aria-label="A stack of still pictures, each slightly different, becomes a moving picture on a round screen.">
+        <g fill="var(--surface)" stroke="var(--edge)" stroke-width="2"><rect x="20" y="22" width="70" height="70" rx="4"/><rect x="44" y="34" width="70" height="70" rx="4"/><rect x="68" y="46" width="70" height="70" rx="4"/></g>
+        <g fill="var(--accent)"><circle cx="100" cy="72" r="12"/><path d="M80 110 a20 20 0 0 1 40 0 Z"/></g>
+        <path d="M158 80 H194 M185 71 L196 80 L185 89" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
+        <circle cx="264" cy="76" r="52" fill="#D9BE8C" stroke="#C8A464" stroke-width="8"/>
+        <g fill="#4A3518"><circle cx="266" cy="62" r="17"/><path d="M237 112 a29 29 0 0 1 58 0 q-29 17 -58 0 Z"/></g>
+        <text x="79" y="141" font-size="15" text-anchor="middle" fill="var(--ink)">still pictures</text>
+      </svg>
+      <figcaption>About 12 pictures a second look like movement.</figcaption>
+    </figure>
+    <p>In the wizarding world, pictures move. Ours do too. Each round screen beside the dial has its own tiny
+      computer, and it works like a <strong>flip book</strong>. It shows about 12 still pictures every second, and your
+      brain blends them into movement.</p>
+    <p>The screens have no wires to the main computer. They talk by WiFi, using something like a notice board. The main
+      computer pins up a note, such as &ldquo;Caleb is 552&nbsp;km away&rdquo;. Each screen reads only the notes
+      about its own person.</p>
+    <p>This website is another way to look at the same information. The clock itself is running it, right here in the
+      house.</p>
+    <details>
+      <summary>Go deeper: the engineering<span class="visually-hidden"> of the screens and messages</span></summary>
+      <h3>Fitting a film in a tiny computer</h3>
+      <p>Each screen is 240 &times; 240 pixels with 16-bit color, so one full frame is
+        240 &times; 240 &times; 2 = 115,200 bytes. At 12 frames a second, the screen needs about 11 million
+        bits a second. Storing 46 seconds like that would take 64&nbsp;MB. The ESP32 sets aside about 1.9&nbsp;MB for
+        files. Three savings make it fit:</p>
+      <ul>
+        <li><strong>Resolution:</strong> frames are stored at 120 &times; 120 and stretched to fill the screen. That is 4 times less data.</li>
+        <li><strong>JPEG compression:</strong> a 28,800-byte frame shrinks to roughly 2,300 to 3,300 bytes, about 10 times less.</li>
+        <li><strong>Frame rate:</strong> 10 to 12 frames a second instead of a phone&rsquo;s 30.</li>
+      </ul>
+      <p>The result is 25 to 40&nbsp;kB a second, or about 1.2 to 1.6&nbsp;MB for a whole clip of 38 to 56 seconds. There is not
+        enough working memory for a full frame either, so the picture is drawn in strips 30 pixels tall. One strip is sent to the
+        screen by direct memory access (DMA) while the processor draws the next.</p>
+      <h3>Publish and subscribe</h3>
+      <p>The notice board is <strong>MQTT</strong>, a messaging protocol common in smart homes. A program called a
+        broker, on the Pi, sits in the middle. The controller <em>publishes</em> to a topic such as
+        <code>clock/display/caleb</code>, and Caleb&rsquo;s screen <em>subscribes</em> to it:</p>
+      <pre><code>{"name": "Caleb", "status": "away",
+ "distance_km": 551.8, "text": "552 km away"}</code></pre>
+      <p>Neither side needs to know the other&rsquo;s address, or even whether it is switched on. Two features matter here:</p>
+      <ul>
+        <li><strong>Retained messages.</strong> The broker keeps the last message on each topic, so a screen that
+          starts an hour late still gets the current state at once.</li>
+        <li><strong>Last will.</strong> The controller leaves a message with the broker in advance. If its connection
+          drops, the broker publishes &ldquo;offline&rdquo; on its behalf.</li>
+      </ul>
+      <h3>This website</h3>
+      <p>The clock&rsquo;s main page holds open a WebSocket, a two-way connection, and the Pi sends a fresh snapshot
+        every 2 seconds. If that fails, the page asks every 5 seconds instead. Coordinates are rounded to 0.01&deg;, about a
+        kilometer, before they reach your browser. Everything on the page comes from the clock itself, so it still opens when
+        the internet is down.</p>
+    </details>
+  </section>
+
+  <p class="foot"><a href="/family">&larr; Back to the clock</a></p>
+</main>
+<script src="/static/app.js"></script>
+<script src="/static/how.js"></script>
+</body>
+</html>
