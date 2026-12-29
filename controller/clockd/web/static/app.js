@@ -418,6 +418,8 @@ function confirmAction(message, onYes) {
 /* ---- boot -------------------------------------------------------------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  /* The family page borrows the drawing helpers but has its own, narrower feed. */
+  if (document.documentElement.dataset.feed === "own") return;
   onState(renderBanner);
   connectLive();
   startPolling();
@@ -428,6 +430,7 @@ window.clockui = {
   api, toast, onState, pushState, confirmAction,
   buildDial, drawHands, renderLegend, statusBadge,
   formatKm, formatDeg, formatAge, formatUptime, formatTime, formatNextUpdate,
+  polar, svgEl, handPath,
   distanceToAngle, angleToDistance, wrap360, wrap180,
   get latest() { return latest; },
 };

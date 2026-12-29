@@ -1,0 +1,86 @@
+/* The family page. Builds on app.css; text and outlines are darker here
+   because the admin palette's muted grey is just under 4.5:1. */
+
+:root { --muted: #5F5442; --edge: #877759; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --muted: #C2B59C; --edge: #8F7F62; }
+}
+
+[hidden] { display: none !important; }
+body { font-size: 17px; }
+.visually-hidden, .skip:not(:focus) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.skip:focus { position: absolute; z-index: 40; background: var(--surface); padding: 12px; }
+:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; }
+#content:focus, h3:focus { outline: none; }
+
+.fam-top { max-width: 1140px; margin: 0 auto; padding: 14px 14px 0; }
+.fam-top h1 { font-size: 26px; }
+.feed { margin: 0 0 10px; color: var(--muted); font-size: 15px; }
+.feed.lost { color: var(--bad); font-weight: 600; }
+
+.fam-tabs { display: flex; gap: 6px; border-bottom: 2px solid var(--edge); }
+.fam-tabs button {
+  flex: 1 1 0; min-width: 0; min-height: 52px; padding: 6px 8px; font-size: 16px; font-weight: 600;
+  border-radius: 10px 10px 0 0; border-bottom: none; background: transparent; color: var(--ink);
+}
+.fam-tabs button[aria-selected="true"] {
+  background: var(--accent-ink); color: var(--ground); border-color: var(--accent-ink); text-decoration: underline;
+}
+
+.fam-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 820px) { .fam-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+.hint { color: var(--muted); font-size: 15px; margin: 10px 0 0; }
+.foot { margin-top: 28px; }
+.note { font-size: 16px; }
+
+#fam-dial svg { display: block; width: 100%; max-width: 520px; margin: 0 auto; }
+#fam-dial text { font-family: var(--body); font-weight: 600; }
+
+.people { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.people li {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+}
+.tag {
+  width: 46px; height: 46px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 17px; border: 2px solid var(--ink); flex: none;
+}
+.people .who { font-weight: 600; }
+.people .where { display: block; font-size: 21px; font-weight: 700; overflow-wrap: anywhere; line-height: 1.25; }
+.people .when { display: block; color: var(--muted); font-size: 15px; }
+.people .flag { display: block; color: var(--warn); font-size: 15px; font-weight: 600; }
+.people li.old { border-style: dashed; border-color: var(--edge); }
+
+.globe .stale { opacity: .7; }
+#fam-globe { max-width: 560px; margin: 0 auto; border-radius: 12px; }
+.globe-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.globe-buttons button { flex: 1 1 90px; min-height: 48px; }
+
+#panel-zero { max-width: 620px; margin: 0 auto; }
+#panel-zero .card { margin-top: 14px; }
+#panel-zero h3 { scroll-margin-top: 14px; font-size: 21px; margin-bottom: 10px; }
+#panel-zero label { font-family: var(--body); font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--ink); }
+#panel-zero input { font-size: 24px; min-height: 56px; margin-bottom: 12px; }
+#panel-zero button { width: 100%; }
+#panel-zero button + button { margin-top: 10px; }
+.warn-box { border: 2px solid var(--warn); border-radius: 10px; padding: 12px 14px; }
+.error-box { border: 2px solid var(--bad); border-radius: 10px; padding: 12px 14px; font-weight: 600; }
+.pick { display: grid; gap: 8px; margin-bottom: 14px; }
+#panel-zero .pick button { justify-content: flex-start; gap: 12px; min-height: 64px; font-size: 18px; margin: 0; text-align: left; }
+.pick small { display: block; font-weight: 400; color: var(--muted); font-size: 15px; }
+.nudges { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#panel-zero .nudges button { margin: 0; min-height: 52px; font-size: 16px; padding: 6px; }
+#panel-zero .nudges .big { min-height: 72px; font-size: 18px; }
+button.go { background: #2F6B2B; border-color: #2F6B2B; color: #fff; }
+#panel-zero .go { margin-top: 12px; }
+.stop-bar { position: sticky; bottom: 0; padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--ground); }
+button.stop { background: #B3261E; border: 3px solid #7A1610; color: #fff; min-height: 72px; font-size: 24px; font-weight: 800; }
+
+dialog { border: 2px solid var(--edge); border-radius: 14px; background: var(--surface); color: var(--ink); max-width: min(420px, calc(100vw - 28px)); padding: 20px; font-size: 19px; }
+dialog::backdrop { background: rgba(0, 0, 0, .55); }
+dialog p { margin-top: 0; }
+dialog button { flex: 1 1 120px; }
+
+@media (max-width: 380px) { .fam-tabs button { font-size: 15px; padding: 6px 4px; } }

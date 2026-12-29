@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en" data-feed="own">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Where is everyone? &middot; {{ title }}</title>
+{# No web fonts here: this page must work with no internet at all. #}
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/globe.css">
+<link rel="stylesheet" href="/static/family.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='44' fill='%23FBF7EE' stroke='%23C8A464' stroke-width='6'/><line x1='50' y1='50' x2='50' y2='16' stroke='%23A8672B' stroke-width='7' stroke-linecap='round'/></svg>">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="fam-top">
+  <h1>{{ title }}</h1>
+  <p id="feed" class="feed" role="status">Connecting to the clock&hellip;</p>
+  <div class="fam-tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" id="tab-people" aria-controls="panel-people" aria-selected="true">People</button>
+    <button type="button" role="tab" id="tab-globe" aria-controls="panel-globe" aria-selected="false" tabindex="-1">Globe</button>
+    <button type="button" role="tab" id="tab-zero" aria-controls="panel-zero" aria-selected="false" tabindex="-1">Zero the hands</button>
+  </div>
+</header>
+
+<main id="content" tabindex="-1">
+  <noscript><p class="note">This page needs JavaScript switched on.</p></noscript>
+  {% if sim %}<p class="note">Simulation: these are practice locations and there is no real clock attached.</p>{% endif %}
+  <p class="note" id="quiet" hidden>No phone has sent a new location for hours, so these may be out of date.</p>
+  <p class="visually-hidden" id="news" aria-live="polite"></p>
+
+  <section role="tabpanel" id="panel-people" aria-labelledby="tab-people">
+    <h2>Where is everyone?</h2>
+    <div class="fam-grid">
+      <div class="card">
+        <div id="fam-dial"></div>
+        <p class="hint">Straight up is home. The further round to the right a hand points, the further away that person is.
+          A dashed hand is an old location. Hands that would hide each other are drawn slightly apart.</p>
+      </div>
+      <div>
+        <ul class="people" id="people-list" aria-label="Everyone's location"></ul>
+        <p class="hint" id="hands-note" hidden></p>
+      </div>
+    </div>
+  </section>
+
+  <section role="tabpanel" id="panel-globe" aria-labelledby="tab-globe" hidden>
+    <h2>Everyone on the globe</h2>
+    <div class="fam-grid">
+      <div class="card">
+        <div id="fam-globe" class="globe" tabindex="0" role="application"
+             aria-label="Globe. Arrow keys turn it, plus and minus zoom, H goes home. Everyone's location is also in the list after it."></div>
+        <div class="globe-buttons">
+          <button type="button" id="zoom-in">Zoom in</button>
+          <button type="button" id="zoom-out">Zoom out</button>
+          <button type="button" id="zoom-home">Back to home</button>
+        </div>
+        <p class="hint" id="globe-note"></p>
+        <p class="hint">Drag to turn it. The star is home. Places are rounded to about a kilometre.</p>
+      </div>
+      <ul class="people" id="globe-list" aria-label="Everyone's location"></ul>
+    </div>
+  </section>
+
+  <section role="tabpanel" id="panel-zero" aria-labelledby="tab-zero" hidden>
+    <h2>Zero the hands</h2>
+    <p>Do this standing at the clock. It teaches the clock where 12 is, one hand at a time.</p>
+    <p class="warn-box"><strong>Never push a hand with your finger.</strong> It can break the hand or the motor.
+      Only use the buttons here, and keep fingers clear of the clock.</p>
+
+    <div id="zero-off" class="note" hidden></div>
+    <p id="zero-error" class="error-box" role="alert" hidden></p>
+
+    <form id="zero-pin" class="card" hidden>
+      <h3 id="pin-title" tabindex="-1">Enter the family PIN</h3>
+      <label for="pin">PIN</label>
+      <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="64" required>
+      <button class="primary big" type="submit">Continue</button>
+    </form>
+
+    <div id="zero-pick" class="card" hidden>
+      <h3 id="pick-title" tabindex="-1">Whose hand?</h3>
+      <div class="pick" id="pick-list"></div>
+      <button type="button" class="ghost" id="zero-lock">Finish and lock</button>
+    </div>
+
+    <div id="zero-hand" class="card" hidden>
+      <h3 id="hand-title" tabindex="-1"></h3>
+      <p>Press the arrows until the hand points straight up at 12.</p>
+      <div class="nudges">
+        <button type="button" class="big" data-deg="-10"><span aria-hidden="true">&#8634;&#8634;</span> Back a lot</button>
+        <button type="button" class="big" data-deg="10">Forward a lot <span aria-hidden="true">&#8635;&#8635;</span></button>
+        <button type="button" class="big" data-deg="-1"><span aria-hidden="true">&#8634;</span> Back</button>
+        <button type="button" class="big" data-deg="1">Forward <span aria-hidden="true">&#8635;</span></button>
+        <button type="button" data-deg="-0.2">Tiny bit back</button>
+        <button type="button" data-deg="0.2">Tiny bit forward</button>
+      </div>
+      <p class="hint" id="hand-status" role="status">Forward is the way a clock turns.</p>
+      <button type="button" class="big go" id="at-twelve">This hand is at 12</button>
+      <button type="button" class="ghost" id="hand-back">Choose a different hand</button>
+    </div>
+
+    <div id="zero-done" class="card" hidden>
+      <h3 id="done-title" tabindex="-1"></h3>
+      <p id="done-text"></p>
+      <button type="button" class="primary big" id="done-next">Do another hand</button>
+      <button type="button" class="big" id="done-go"></button>
+    </div>
+
+    <div class="stop-bar">
+      <button type="button" class="stop" id="stop">STOP all hands</button>
+    </div>
+  </section>
+
+  <p class="hint foot">Anyone on this WiFi can see this page, including guests.</p>
+</main>
+
+<dialog id="sure" aria-labelledby="sure-text">
+  <p id="sure-text"></p>
+  <div class="row">
+    <button type="button" class="big go" id="sure-yes">Yes, it is</button>
+    <button type="button" class="big" id="sure-no">Not yet</button>
+  </div>
+</dialog>
+
+<script src="/static/app.js"></script>
+<script src="/static/vendor/d3.min.js"></script>
+<script src="/static/vendor/topojson-client.min.js"></script>
+<script src="/static/globe.js"></script>
+<script src="/static/family.js"></script>
+</body>
+</html>

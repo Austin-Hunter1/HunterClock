@@ -14,6 +14,9 @@ dependencies = [
     "pyserial>=3.5",
     "fastapi>=0.110",
     "uvicorn>=0.27",
+    # uvicorn has no WebSocket support of its own: without this it logs "No
+    # supported WebSocket library detected" and /ws never connects.
+    "websockets>=13",
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
     "python-dotenv>=1.0",
@@ -36,7 +39,7 @@ where = ["."]
 include = ["clockd*"]
 
 [tool.setuptools.package-data]
-clockd = ["web/templates/*.html", "web/static/*"]
+clockd = ["web/templates/*.html", "web/static/*", "web/static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

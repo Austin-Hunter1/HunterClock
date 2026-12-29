@@ -40,6 +40,10 @@ PUBLISH_INTERVAL_S = 5.0
 #: How often the engine re-reads positions from the link, in seconds.
 POLL_INTERVAL_S = 0.5
 
+#: How long location updates leave a hand alone after the family page nudges or
+#: stops it, in seconds.
+HOLD_S = 120.0
+
 
 class Engine:
     """Everything the controller does, minus the HTTP layer.
@@ -74,6 +78,7 @@ class Engine:
 
         self.people: dict[str, PersonState] = {}
         self._last_move_at: dict[str, float] = {}
+        self._hold_until: dict[str, float] = {}
         self._tasks: list[asyncio.Task] = []
         self._listeners: list[Any] = []
 
@@ -320,6 +325,10 @@ class Engine:
         if not state.verified and not force:
             # Known-unknown position: refuse rather than guess.  The UI says so.
             return False
+        if not force and self.held(slug):
+            # Somebody at the clock is adjusting this hand, or just pressed
+            # STOP. A location arriving now must not pull it out from under them.
+            return False
         if not self.link.connected:
             return False
 
@@ -381,6 +390,24 @@ class Engine:
             await self.link.set_enable(True)
 
     # -- UI actions ------------------------------------------------------
+
+    def hold(self, slug: str | None = None, seconds: float = HOLD_S) -> None:
+        """Keep location updates from moving a hand (or, with no slug, any hand).
+
+        It expires by itself, so somebody who wanders off half way through does
+        not leave the clock stuck.  Direct commands are not affected.
+        """
+        until = time.monotonic() + seconds
+        for key in [slug] if slug is not None else list(self.people):
+            self._hold_until[key] = until
+
+    def release_hold(self, slug: str) -> None:
+        """Let location updates move this hand again."""
+        self._hold_until.pop(slug, None)
+
+    def held(self, slug: str) -> bool:
+        """Is this hand being left alone at the moment?"""
+        return time.monotonic() < self._hold_until.get(slug, 0.0)
 
     async def jog(self, slug: str, degrees: float) -> dict[str, Any]:
         """Nudge one hand by a number of degrees.

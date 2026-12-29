@@ -716,6 +716,76 @@ motors are live.
 
 ---
 
+## 4a. The family page
+
+Anybody on the house WiFi can open this on a phone, tablet or laptop. There is
+nothing to install and no password to look:
+
+```
+http://weasley-clock.local:8080/family
+```
+
+If a phone cannot find that name (some Androids cannot), use the number instead.
+`hostname -I` on the Pi prints it; the first one is the WiFi address:
+
+```
+http://<that number>:8080/family
+```
+
+Over Tailscale it is `http://weasley-clock:8080/family`. Bookmark it or add it
+to the home screen. Giving the Pi a fixed address in the router keeps the
+number from changing.
+
+* **People**: a dial and a list. It shows where each person *is*, worked out from
+  their location, so it is right even when the motors are off or a hand is not set.
+* **Globe**: the same people on a map.
+* **Zero the hands**: section 4, one hand at a time, behind a family PIN.
+
+**Everybody on the WiFi can see where the family is, guests included.** Put
+visitors on the router's guest network if it has one (and it keeps guests off the
+main network), or set `web.family.enabled: false`. Coordinates are rounded to
+about a kilometre, but place names and distances are shown. Never forward port
+8080 on the router: some routers make outside visitors look local.
+
+### Choosing the PIN
+
+Zeroing stays switched off on this page until there is a PIN. Leave it that way
+while anybody is working on the motor wiring: nudging a hand powers all six drivers.
+
+```bash
+cd ~/HunterClock && .venv/bin/python -m clockd.hashpw --pin
+```
+
+It asks twice and prints a `pin_hash:` line. Add it under `web:` in
+`config/clock.yaml`, then restart `clockd`:
+
+```yaml
+web:
+  # ...what is already there...
+  family:
+    pin_hash: "pbkdf2_sha256$..."
+```
+
+`zeroing: open` in the same place drops the PIN; `zeroing: off` removes zeroing.
+One PIN entry lasts 20 minutes. Five wrong ones lock that device out for five
+minutes. **STOP never needs the PIN.**
+
+After a nudge or a STOP from this page, location updates leave the hand alone for
+two minutes, so it does not drive off while somebody is looking at it.
+
+### If it does not open
+
+* **"This page only works on the home WiFi"**: the phone is on mobile data or a
+  VPN, or the page was opened by a name the clock does not know. Add the name to
+  `web.family.extra_hosts`.
+* **"Cannot reach the clock"** across the top: `clockd` or the Pi is down
+  (section 6). It keeps showing the last locations and the time they are from.
+* **The log says `No supported WebSocket library detected`**: a dependency is
+  missing. The page still updates every five seconds without it. To fix it:
+  `.venv/bin/pip install -e controller`, then restart `clockd`.
+
+---
+
 ## 5. Recovering from a power cut or brownout
 
 What happens on its own:

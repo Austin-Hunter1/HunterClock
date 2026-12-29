@@ -232,6 +232,10 @@ async def run(args: argparse.Namespace) -> int:
                 log_level=args.log_level.lower(),
                 access_log=False,
                 lifespan="off",
+                # Nothing proxies this. uvicorn would otherwise believe
+                # X-Forwarded-For from localhost, and /family decides who may
+                # look by the client address.
+                proxy_headers=False,
             )
         )
 

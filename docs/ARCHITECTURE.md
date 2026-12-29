@@ -245,7 +245,9 @@ of the design:
 * **No database.** Six people and a handful of flags fit in one JSON file.
 * **No build step in the UI.** No Node, no bundler, no CDN. A UI that fetches a
   framework from the internet fails exactly when the network is the problem.
-* **No authentication beyond one shared password.** It is one family behind a
-  tailnet. The password is PBKDF2-hashed and the controller refuses to start in
-  live mode without one.
+* **No user accounts.** One shared password covers the admin pages; it is
+  PBKDF2-hashed and the controller refuses to start in live mode without one. The
+  family page (`web/family.py`) needs no password to look at, so it is limited by
+  the real client address and the `Host` name, has its own small endpoints rather
+  than a view of the admin ones, and asks for a PIN before it will move a hand.
 * **No automatic re-zeroing.** There is no sensor that could justify it.

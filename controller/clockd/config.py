@@ -14,6 +14,7 @@ password is stored as a PBKDF2 hash.  ``config/clock.example.yaml`` is committed
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -329,6 +330,46 @@ class Serial(Strict):
     max_retries: int = Field(2, ge=0, le=10)
 
 
+class FamilyWeb(Strict):
+    """The family page at ``/family``: viewable without the UI password.
+
+    Viewing is limited by *where the request comes from* rather than by a
+    login, so that anybody on the house WiFi can just open it.  Moving a hand
+    from it is a separate decision:
+
+    ``pin``   a short shared PIN, hashed in ``pin_hash``. With no hash set,
+              zeroing stays switched off rather than falling open.
+    ``open``  anybody who can see the page can zero a hand.
+    ``off``   the Zero tab explains that it is switched off.
+    """
+
+    enabled: bool = True
+    zeroing: Literal["pin", "open", "off"] = "pin"
+    pin_hash: str = ""
+    #: How long one PIN entry lasts, in minutes.
+    unlock_minutes: float = Field(20.0, gt=0, le=24 * 60)
+    #: Networks that may view it: loopback, private home ranges, the tailnet.
+    networks: list[str] = [
+        "127.0.0.0/8",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fe80::/10",
+        "fc00::/7",
+        "100.64.0.0/10",
+    ]
+    #: Extra names the page may be opened by, beyond the obvious local ones.
+    extra_hosts: list[str] = []
+
+    @field_validator("networks")
+    @classmethod
+    def _networks_parse(cls, value: list[str]) -> list[str]:
+        for network in value:
+            ipaddress.ip_network(network)  # ValueError is a config error
+        return value
+
+
 class Web(Strict):
     """The UI.  One shared password; it is reachable over Tailscale only.
 
@@ -344,6 +385,7 @@ class Web(Strict):
     secret_key_env: str = "CLOCK_SECRET_KEY"
     session_hours: float = Field(720.0, gt=0)
     title: str = "Weasley Clock"
+    family: FamilyWeb = FamilyWeb()
 
 
 class Alerts(Strict):

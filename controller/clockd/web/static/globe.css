@@ -1,0 +1,37 @@
+/* The globe drawn by globe.js. */
+
+.globe { width: 100%; aspect-ratio: 1 / 1; touch-action: none; cursor: grab; position: relative; }
+/* The relief is a canvas behind the SVG: an orthographic globe cannot be
+   filled with an image by any SVG means, so the shading is reprojected
+   pixel by pixel instead. The vectors stay vector and draw on top. */
+.globe canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.globe svg { position: relative; z-index: 1; }
+/* With the relief on, the canvas paints both the sea and the shaded land,
+   so the vector sea and land keep their outlines and drop their fills. */
+.globe.relief .ocean, .globe.relief .land { fill: none; }
+/* Rivers in the "info" teal, which is dark on the light theme's land and
+   light on the dark theme's, so they read either way. Lake centre lines
+   come in the same file and want the same weight. */
+.globe .rivers { fill: none; stroke: var(--info); stroke-width: .9; opacity: .8; }
+/* Lakes are filled in the sea colour and outlined like a coast, because on
+   a globe that is what they are. They are not under the rivers toggle: a
+   missing Lake Michigan reads as a broken map, not as a cleaner one. */
+.globe .lakes { fill: var(--dial); stroke: var(--edge); stroke-width: .45; }
+.globe:active { cursor: grabbing; }
+.globe svg { width: 100%; height: 100%; display: block; }
+.globe .ocean { fill: var(--dial); stroke: var(--edge); stroke-width: 1.2; }
+.globe .graticule { fill: none; stroke: var(--line); stroke-width: .5; }
+.globe .land { fill: var(--line); stroke: var(--edge); stroke-width: .6; }
+/* Borders sit under the pins and above the land: thinner and dimmer than
+   the coast, so a country reads as a subdivision rather than an island. */
+.globe .borders { fill: none; stroke: var(--edge); stroke-width: .4; opacity: .55; }
+/* Fainter and thinner again than a national border, so a state never
+   reads as a country. */
+.globe .states { fill: none; stroke: var(--edge); stroke-width: .5; opacity: .7; }
+.globe .arc { fill: none; stroke-width: 1.6; stroke-dasharray: 4 3; opacity: .75; }
+.globe .home-mark { fill: var(--brass); stroke: var(--ink); stroke-width: 1.2; }
+.globe .pin { stroke: var(--surface); }
+.globe .leader { stroke: var(--ink); opacity: .6; }
+.globe .pin-label { font-family: var(--body); font-weight: 600;
+  fill: var(--ink); paint-order: stroke; stroke: var(--dial); }
+.globe .stale { opacity: .4; }

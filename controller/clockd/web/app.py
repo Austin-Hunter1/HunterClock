@@ -41,6 +41,7 @@ from ..config import ClockConfig, ConfigError, dump_config, parse_config
 from ..engine import Engine
 from ..picolink import CommandFailed, LinkError
 from .auth import COOKIE_NAME, Authenticator
+from .family import create_family_router, create_family_socket
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +176,11 @@ def create_app(
 
     STATIC.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+
+    if config.web.family.enabled:
+        app.include_router(create_family_router(engine, templates, sim=sim))
+        # Outside the router: its HTTP dependencies take a Request.
+        app.add_api_websocket_route("/family/ws", create_family_socket(engine))
 
     # -- auth helpers ----------------------------------------------------
 
@@ -925,7 +931,7 @@ def _sanitised_config_text(path: Path | str) -> str:
     except OSError as exc:
         return f"# could not read {source}: {exc}\n"
 
-    secret_words = ("password", "secret", "token", "key", "psk", "passphrase")
+    secret_words = ("password", "secret", "token", "key", "psk", "passphrase", "pin_hash")
     out = []
     for line in text.splitlines():
         stripped = line.strip()

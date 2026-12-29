@@ -222,6 +222,18 @@ web:
   session_hours: 720.0
   title: "Weasley Clock"
 
+  # The family page, http://weasley-clock.local:8080/family. Anybody on the
+  # house WiFi or the tailnet can look at it with no password, INCLUDING
+  # GUESTS. See docs/RUNBOOK.md section 4a. Set enabled: false to remove it.
+  family:
+    enabled: true
+    # Who may move a hand from its Zero tab: pin, open (anybody on the WiFi)
+    # or off. With "pin" and no hash below, zeroing stays off.
+    #   python -m clockd.hashpw --pin
+    zeroing: pin
+    pin_hash: ""
+    unlock_minutes: 20
+
 # Optional outbound alerting (P2). URLs come from the environment.
 alerts:
   enabled: false
