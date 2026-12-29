@@ -228,10 +228,10 @@ web:
   family:
     enabled: true
     # Who may move a hand from its Zero tab: pin, open (anybody on the WiFi)
-    # or off. With "pin" and no hash below, zeroing stays off.
-    #   python -m clockd.hashpw --pin
+    # or off. With "pin" and no code below, zeroing stays off. The code is four
+    # digits, in quotes: "4821".
     zeroing: pin
-    pin_hash: ""
+    pin: ""
     unlock_minutes: 20
 
 # Optional outbound alerting (P2). URLs come from the environment.

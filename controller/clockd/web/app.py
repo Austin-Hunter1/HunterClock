@@ -931,7 +931,7 @@ def _sanitised_config_text(path: Path | str) -> str:
     except OSError as exc:
         return f"# could not read {source}: {exc}\n"
 
-    secret_words = ("password", "secret", "token", "key", "psk", "passphrase", "pin_hash")
+    secret_words = ("password", "secret", "token", "key", "psk", "passphrase")
     out = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -941,7 +941,8 @@ def _sanitised_config_text(path: Path | str) -> str:
         key = line.split(":", 1)[0].strip().lstrip("- ").lower()
         value = line.split(":", 1)[1].strip()
         # Keep "*_env" keys: they name an environment variable, not a secret.
-        if any(word in key for word in secret_words) and not key.endswith("_env") and value:
+        secret = key == "pin" or any(word in key for word in secret_words)
+        if secret and not key.endswith("_env") and value:
             indent = line[: len(line) - len(line.lstrip())]
             key_text = line.split(":", 1)[0].strip()
             out.append(f'{indent}{key_text}: "<removed for sharing>"')

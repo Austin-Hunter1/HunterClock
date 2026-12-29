@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import ipaddress
 import math
 import time
@@ -36,7 +37,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.requests import HTTPConnection
 
-from ..auth import make_session_token, read_session_token, secret_key, verify_password
+from ..auth import make_session_token, read_session_token, secret_key
 from ..config import FamilyWeb
 from ..engine import Engine
 from ..picolink import CommandFailed, LinkError
@@ -151,9 +152,9 @@ class PinGuard:
 
     def __init__(self, family: FamilyWeb, secret: str):
         self.family = family
-        # Its own key, with the PIN's hash in it: this token can never pass as
+        # Its own key, with the PIN in it: this token can never pass as
         # an admin session, and changing the PIN signs everybody out.
-        self.key = f"{secret}|family-zero|{family.pin_hash}"
+        self.key = f"{secret}|family-zero|{family.pin}"
         self._tries: deque[tuple[float, str]] = deque()
 
     def retry_after(self, client: str) -> int:
@@ -169,14 +170,13 @@ class PinGuard:
             waits.append(self._tries[-PIN_TRIES_TOTAL][0] + PIN_WINDOW_S - now)
         return math.ceil(max(waits))
 
-    async def check(self, client: str, pin: str) -> bool:
-        """Is this the PIN? Counted as wrong first, so parallel guesses count."""
-        entry = (time.monotonic(), client)
-        self._tries.append(entry)
-        good = await asyncio.to_thread(verify_password, pin, self.family.pin_hash)
-        if good:
-            with contextlib.suppress(ValueError):
-                self._tries.remove(entry)
+    def check(self, client: str, pin: str) -> bool:
+        """Is this the PIN? Remembers a wrong one."""
+        good = bool(self.family.pin) and hmac.compare_digest(
+            pin.encode("utf-8"), self.family.pin.encode("utf-8")
+        )
+        if not good:
+            self._tries.append((time.monotonic(), client))
         return good
 
     def issue(self) -> str:
@@ -251,7 +251,7 @@ def family_state(engine: Engine) -> dict[str, Any]:
 
 def zeroing_mode(family: FamilyWeb) -> str:
     """``open``, ``pin``, ``no-pin`` (PIN wanted but never set) or ``off``."""
-    if family.zeroing == "pin" and not family.pin_hash:
+    if family.zeroing == "pin" and not family.pin:
         return "no-pin"
     return family.zeroing
 
@@ -347,7 +347,7 @@ def create_family_router(
                 f"Too many wrong PINs. Try again in {minutes} minute{'s' if minutes > 1 else ''}.",
                 headers={"Retry-After": str(wait)},
             )
-        if not await guard.check(client, body.pin.strip()):
+        if not guard.check(client, body.pin.strip()):
             engine.events.error(f"wrong family PIN from {client}")
             raise HTTPException(401, "That PIN is not right.")
         engine.events.action(f"family page: hands unlocked from {client}")

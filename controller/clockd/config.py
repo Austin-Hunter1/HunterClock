@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -337,7 +338,7 @@ class FamilyWeb(Strict):
     login, so that anybody on the house WiFi can just open it.  Moving a hand
     from it is a separate decision:
 
-    ``pin``   a short shared PIN, hashed in ``pin_hash``. With no hash set,
+    ``pin``   a four-digit code the family shares, in ``pin``. With none set,
               zeroing stays switched off rather than falling open.
     ``open``  anybody who can see the page can zero a hand.
     ``off``   the Zero tab explains that it is switched off.
@@ -345,7 +346,9 @@ class FamilyWeb(Strict):
 
     enabled: bool = True
     zeroing: Literal["pin", "open", "off"] = "pin"
-    pin_hash: str = ""
+    #: Kept as plain text on purpose: it stops accidents, not intruders, and
+    #: scrambling four digits would not hide them from anybody anyway.
+    pin: str = ""
     #: How long one PIN entry lasts, in minutes.
     unlock_minutes: float = Field(20.0, gt=0, le=24 * 60)
     #: Networks that may view it: loopback, private home ranges, the tailnet.
@@ -361,6 +364,17 @@ class FamilyWeb(Strict):
     ]
     #: Extra names the page may be opened by, beyond the obvious local ones.
     extra_hosts: list[str] = []
+
+    @field_validator("pin", mode="before")
+    @classmethod
+    def _pin_is_four_digits(cls, value: Any) -> str:
+        # Unquoted, YAML reads 4821 as a number, which is fine, but 0123 as
+        # octal 83. That comes out shorter than four digits, so it lands here
+        # rather than quietly becoming a different PIN.
+        text = str(value).strip() if value is not None else ""
+        if text and not re.fullmatch(r"[0-9]{4}", text):
+            raise ValueError('the PIN must be four digits, in quotes, like pin: "4821"')
+        return text
 
     @field_validator("networks")
     @classmethod

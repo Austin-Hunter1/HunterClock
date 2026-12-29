@@ -27,7 +27,7 @@ API = "/family/api/"
 def browser(stack, tmp_path):
     """Make a client that connects from a given address."""
     stack.config.web.password_hash = hash_password("clockpassword", iterations=10)
-    stack.config.web.family.pin_hash = hash_password(PIN, iterations=10)
+    stack.config.web.family.pin = PIN
     made = {}
 
     def make(address="192.168.1.50", base=ORIGIN, **headers):
@@ -309,7 +309,7 @@ async def test_zeroing_is_refused_with_the_pico_unplugged(browser, stack):
 
 async def test_with_no_pin_chosen_zeroing_is_off_rather_than_open(browser, stack):
     http = browser()
-    stack.config.web.family.pin_hash = ""
+    stack.config.web.family.pin = ""
     assert (await http.get(API + "state")).json()["zeroing"] == "no-pin"
     for path, body in MOTOR:
         assert (await http.post(API + path, json=body, headers=OURS)).status_code == 403
@@ -393,14 +393,23 @@ def test_the_diagnostic_bundle_leaves_the_pin_out(tmp_path):
     from clockd.web.app import _sanitised_config_text
 
     path = tmp_path / "clock.yaml"
-    path.write_text('web:\n  family:\n    pin_hash: "pbkdf2_sha256$1$aa$bb"\n')
-    assert "pbkdf2" not in _sanitised_config_text(path)
+    path.write_text('web:\n  family:\n    pin: "4821"\n')
+    assert "4821" not in _sanitised_config_text(path)
 
 
-def test_hashpw_makes_a_pin_hash(capsys):
-    from clockd.hashpw import main
-
-    assert main(["--pin", "12a4"]) == 1
-    assert main(["--pin", "123"]) == 1
-    assert main(["--pin", "1234"]) == 0
-    assert "pin_hash:" in capsys.readouterr().out
+@pytest.mark.parametrize(
+    ("written", "pin"),
+    [('"4821"', "4821"), ("4821", "4821"), ('"0123"', "0123"), ('""', ""),
+     ("0123", None), ('"123"', None), ('"12345"', None), ('"12a4"', None)],
+)
+def test_the_pin_is_four_digits(tmp_path, written, pin):
+    path = tmp_path / "clock.yaml"
+    path.write_text(
+        "version: 1\npeople: [{name: Evan, level: 2}]\n"
+        f"web:\n  family:\n    pin: {written}\n"
+    )
+    if pin is None:
+        with pytest.raises(ConfigError, match="four digits"):
+            load_config(path)
+    else:
+        assert load_config(path).web.family.pin == pin

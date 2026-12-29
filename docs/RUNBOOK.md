@@ -752,19 +752,18 @@ about a kilometre, but place names and distances are shown. Never forward port
 Zeroing stays switched off on this page until there is a PIN. Leave it that way
 while anybody is working on the motor wiring: nudging a hand powers all six drivers.
 
-```bash
-cd ~/HunterClock && .venv/bin/python -m clockd.hashpw --pin
-```
-
-It asks twice and prints a `pin_hash:` line. Add it under `web:` in
-`config/clock.yaml`, then restart `clockd`:
+Pick four digits. On the **Config** page add these lines under `web:`, save, then
+**System → Restart controller**. Keep the quotes:
 
 ```yaml
 web:
   # ...what is already there...
   family:
-    pin_hash: "pbkdf2_sha256$..."
+    pin: "4821"
 ```
+
+Tell the family the code. It is only there to stop somebody moving a hand by
+accident; it is stored as plain text, so do not reuse a code that matters.
 
 `zeroing: open` in the same place drops the PIN; `zeroing: off` removes zeroing.
 One PIN entry lasts 20 minutes. Five wrong ones lock that device out for five
