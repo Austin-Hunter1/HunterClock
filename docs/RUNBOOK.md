@@ -597,9 +597,18 @@ day or night, and the gap between people.
 
 ### Place names on the little screens
 
-The display node beside each hand shows one line of text under the name. By
-default that is `HOME` or `340 km away`. If the person is inside a **Home
-Assistant zone**, it shows the zone instead: `School`, `Church`, `Grandma's`.
+The display node beside each hand shows one line of text under the name, the
+first of these that applies. The family page shows the same words.
+
+| Where they are | What it says |
+|---|---|
+| Within 1 km of home | `HOME` |
+| In a **Home Assistant zone** | the zone: `School`, `Church`, `Grandma's` |
+| In a Minnesota city | the city: `Duluth` |
+| Elsewhere in Minnesota (a township, a lake) | `Minnesota` |
+| Elsewhere in the US | the state: `Colorado` |
+| Abroad | the country: `Poland` |
+| More than 25 km out to sea, or no coordinates | the distance: `340 km away` |
 
 Nothing needs flashing to get this. The text is published on the retained
 `clock/display/<person>` topic and the nodes already render whatever arrives,
@@ -610,13 +619,17 @@ name it. The name is what appears on the screen.
 
 A few things worth knowing:
 
-* **Sixteen characters.** The panels are 240 px and round, so a longer name is
+* **Sixteen characters.** The panels are 240 px and round, so a longer zone name is
   cut with a trailing dot rather than running off both edges at once.
 * **ASCII only.** The nodes draw with the default font; an accent or an emoji
   in a zone name is dropped rather than rendered as rubbish.
-* **No geocoding, ever.** The place name comes from zones you drew yourself.
-  This clock never sends anybody's position to a third-party lookup service,
-  and that is deliberate — it is tracking six family members.
+* **Nobody's position leaves the house.** Cities, states and countries are
+  worked out on the Pi from map files that ship with the clock
+  (`clockd/region.py`). It never uses a third-party lookup service, and that
+  is deliberate — it is tracking six family members.
+* **The country map is coarse.** Within a few kilometres of a border abroad it
+  can name the neighbour. City limits come from the Census Bureau's 2023 file;
+  `tools/make_mn_cities.py` makes a new one.
 * **The hand ignores all of it.** Hands are driven by distance on the log
   scale; this is only the words on the screen beside them.
 

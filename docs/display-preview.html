@@ -287,6 +287,8 @@ function displayText(person) {
   if (person.status === "home") return "HOME";
   const place = cleanPlace(person.place);
   if (place) return place;
+  // The controller now names a city, state or country here (clockd/region.py)
+  // when it has coordinates. This page has none, so it shows the fallback.
   const d = person.distance_km || 0;
   return d < 10 ? d.toFixed(1) + " km away" : Math.round(d) + " km away";
 }

@@ -30,6 +30,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from .region import region_name
+
 #: Source names, in the order of the spec.  ``startup`` is the config fallback
 #: position, used before any real fix has ever arrived.
 SOURCES = ("manual", "owntracks", "generic_mqtt", "hass", "startup")
@@ -130,8 +132,8 @@ class Fix:
         place: What the source calls where this person is -- a Home Assistant
             zone name, ``School`` or ``Grandma's``. ``None`` when the source
             does not know or the person is not in a named place. Never
-            derived from the coordinates here: this clock does no reverse
-            geocoding and sends no position to anybody.
+            derived from the coordinates: that is ``region_name``, which
+            only fills in the display text and sends no position to anybody.
     """
 
     lat: float
@@ -293,9 +295,10 @@ class PersonState:
         """The one line of text under the name on a display node.
 
         A place name beats a distance whenever there is one.  "School" is
-        what somebody glancing at the clock actually wants to know; "12 km
-        away" is the same fact with the meaning taken out, and it is all the
-        clock can say when nobody has drawn a zone around the place.
+        what somebody glancing at the clock actually wants to know. Without
+        one it is the city in Minnesota, the state elsewhere in the US, or the
+        country, worked out on this machine (see :mod:`clockd.region`). The
+        distance is what is left: at sea, or a report with no position.
 
         The hand is unaffected either way -- it is driven by distance, and
         this is only the words on the screen beside it.
@@ -309,6 +312,10 @@ class PersonState:
         if place:
             return place
         distance = self.distance_km or 0.0
+        if distance > HOME_RADIUS_KM:
+            region = region_name(*self.position(now))
+            if region:
+                return region
         if distance < 10:
             return f"{distance:.1f} km away"
         return f"{round(distance)} km away"

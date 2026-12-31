@@ -98,7 +98,7 @@ async def test_retained_state_and_display_topics_are_published(stack):
 
     display = stack.retained("clock/display/evan")
     assert display["status"] == "away"
-    assert display["text"] == "7537 km away"
+    assert display["text"] == "Poland"
     assert display["fraction"] == pytest.approx(0.901, abs=0.002)
     assert display["updated_iso"].endswith("+00:00")
 

@@ -425,9 +425,9 @@ def test_to_ui_is_json_safe():
 class TestThePlaceOnADisplay:
     """What the little screen beside a hand says.
 
-    "School" is what somebody glancing at the clock wants to know. "12 km
-    away" is the same fact with the meaning removed, and it is all the clock
-    can say when nobody has drawn a zone around the place.
+    "School" is what somebody glancing at the clock wants to know. With no
+    zone it is a city, state or country (test_region.py), and "12 km away"
+    only when there is no position to name, as for the people made here.
 
     The hand is unaffected throughout: it is driven by distance, and this is
     only the words on the screen next to it.

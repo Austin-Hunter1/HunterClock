@@ -477,7 +477,7 @@
       computer, and it works like a <strong>flip book</strong>. It shows about 12 still pictures every second, and your
       brain blends them into movement.</p>
     <p>The screens have no wires to the main computer. They talk by WiFi, using something like a notice board. The main
-      computer pins up a note, such as &ldquo;Caleb is 552&nbsp;km away&rdquo;. Each screen reads only the notes
+      computer pins up a note, such as &ldquo;Caleb is in Illinois&rdquo;. Each screen reads only the notes
       about its own person.</p>
     <p>This website is another way to look at the same information. The clock itself is running it, right here in the
       house.</p>
@@ -501,7 +501,7 @@
         broker, on the Pi, sits in the middle. The controller <em>publishes</em> to a topic such as
         <code>clock/display/caleb</code>, and Caleb&rsquo;s screen <em>subscribes</em> to it:</p>
       <pre><code>{"name": "Caleb", "status": "away",
- "distance_km": 551.8, "text": "552 km away"}</code></pre>
+ "distance_km": 551.8, "text": "Illinois"}</code></pre>
       <p>Neither side needs to know the other&rsquo;s address, or even whether it is switched on. Two features matter here:</p>
       <ul>
         <li><strong>Retained messages.</strong> The broker keeps the last message on each topic, so a screen that

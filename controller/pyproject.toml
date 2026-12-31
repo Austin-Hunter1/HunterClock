@@ -41,7 +41,7 @@ where = ["."]
 include = ["clockd*"]
 
 [tool.setuptools.package-data]
-clockd = ["web/templates/*.html", "web/static/*", "web/static/vendor/*"]
+clockd = ["data/*.json", "web/templates/*.html", "web/static/*", "web/static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
