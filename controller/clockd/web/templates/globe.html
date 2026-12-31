@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block page_title %}Globe &middot; {{ title }}{% endblock %}
+{% block content %}
+<h1>Globe</h1>
+<p class="lede">Where everybody is right now, as the controller sees it. Drag to spin,
+scroll or pinch to zoom, tap a name to fly there. A faded marker is stale; a
+person with no position yet is listed but not drawn.</p>
+
+<div class="grid two globe-layout">
+  <div class="card globe-card">
+    <div id="globe" class="globe" aria-label="Globe showing each person's position"></div>
+    <div class="globe-tools">
+      <button class="small" type="button" id="globe-home">Centre on home</button>
+      <button class="small ghost" type="button" id="globe-reset">Reset zoom</button>
+      <label class="small muted globe-spin"><input type="checkbox" id="globe-arcs" checked> Arcs from home</label>
+      <label class="small muted globe-spin"><input type="checkbox" id="globe-rivers" checked> Rivers</label>
+      <label class="small muted globe-spin"><input type="checkbox" id="globe-relief" checked> Relief</label>
+    </div>
+    <p class="small muted" id="globe-note" style="margin:8px 0 0"></p>
+  </div>
+
+  <div>
+    <div class="globe-check">
+      <button type="button" id="globe-check">Check where everyone is now</button>
+      <span class="small muted" id="globe-check-note">Asks Home Assistant to fetch every phone from iCloud now, instead of waiting for its next scheduled look.</span>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Person</th><th>Distance</th><th>Last seen</th><th>Next</th><th>Status</th></tr></thead>
+        <tbody id="globe-rows"></tbody>
+      </table>
+    </div>
+    <p class="small muted" style="margin-top:10px">
+      Home is <span id="globe-home-label" class="mono">&mdash;</span>.
+    </p>
+  </div>
+</div>
+
+<link rel="stylesheet" href="/static/globe.css">
+<style>
+  .grid.two.globe-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  @media (max-width: 880px) { .grid.two.globe-layout { grid-template-columns: minmax(0, 1fr); } }
+  .globe-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .globe-spin { display: inline-flex; gap: 6px; align-items: center; }
+  .globe-check { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+  .globe-check span { flex: 1 1 220px; }
+  #globe-rows tr { cursor: pointer; }
+  #globe-rows tr:hover td { background: var(--sunken); }
+</style>
+{% endblock %}
+
+{% block script %}
+<script src="/static/vendor/d3.min.js"></script>
+<script src="/static/vendor/topojson-client.min.js"></script>
+<script src="/static/globe.js"></script>
+<script>
+(() => {
+const ui = window.clockui;
+const note = document.getElementById("globe-note");
+const holder = document.getElementById("globe");
+
+const checked = (id) => () => document.getElementById(id).checked;
+const globe = window.makeGlobe(holder, {
+  note,
+  want: {
+    arcs: checked("globe-arcs"), rivers: checked("globe-rivers"), relief: checked("globe-relief"),
+  },
+  describe: (p) => `${p.name}: ${ui.formatKm(p.distance_km)} from home, ` +
+    `seen ${ui.formatAge(p.age_s)} via ${p.source || "?"}`,
+});
+let latest = null;
+
+function renderTable(state) {
+  const body = document.getElementById("globe-rows");
+  body.replaceChildren();
+  for (const p of state.people) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    const sw = document.createElement("span");
+    sw.className = "sw";
+    sw.style.background = p.color;
+    sw.style.marginRight = "7px";
+    name.append(sw, document.createTextNode(p.name));
+    tr.appendChild(name);
+    for (const value of [
+      ui.formatKm(p.distance_km),
+      ui.formatAge(p.age_s),
+      ui.formatNextUpdate(p),
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.appendChild(td);
+    }
+    const status = document.createElement("td");
+    status.appendChild(ui.statusBadge(p));
+    tr.appendChild(status);
+    if (p.lat != null && p.lon != null) {
+      tr.title = "Fly to " + p.name;
+      tr.addEventListener("click", () => globe.flyTo(p.lon, p.lat, Math.max(globe.zoom, 3)));
+    } else {
+      tr.title = "No position yet";
+    }
+    body.appendChild(tr);
+  }
+}
+
+document.getElementById("globe-home").addEventListener("click", () => {
+  globe.home();
+});
+document.getElementById("globe-reset").addEventListener("click", () => {
+  globe.home(1);
+});
+document.getElementById("globe-arcs").addEventListener("change", globe.render);
+document.getElementById("globe-rivers").addEventListener("change", globe.render);
+document.getElementById("globe-relief").addEventListener("change", globe.render);
+
+const checkButton = document.getElementById("globe-check");
+const checkNote = document.getElementById("globe-check-note");
+checkButton.addEventListener("click", async () => {
+  const hass = latest && (latest.sources || {}).hass;
+  if (hass && !hass.enabled) {
+    ui.toast("The Home Assistant source is switched off in the config.", true);
+    return;
+  }
+  checkButton.disabled = true;
+  const label = checkButton.textContent;
+  checkButton.textContent = "Asking iCloud…";
+  checkNote.textContent = "Home Assistant is asking Apple for every phone. This takes about 20 seconds.";
+  try {
+    const result = await ui.api("/api/hass/refresh", {});
+    ui.toast(`Checked: ${result.positions} of ${latest ? latest.people.length : 6} positions read back.`);
+    checkNote.textContent = `Last checked ${new Date().toLocaleTimeString()}: ${result.positions} positions. ` +
+      "A phone that is asleep or offline reports where Apple last saw it.";
+  } catch (error) {
+    checkNote.textContent = "That did not work: " + (error.message || error) +
+      ". If iCloud needs signing in again, Home Assistant shows it under Settings → Devices & services.";
+  } finally {
+    checkButton.disabled = false;
+    checkButton.textContent = label;
+  }
+});
+
+ui.onState((state) => {
+  latest = state;
+  document.getElementById("globe-home-label").textContent = state.home.name;
+  renderTable(state);
+  globe.update(state);
+});
+})();
+</script>
+{% endblock %}
